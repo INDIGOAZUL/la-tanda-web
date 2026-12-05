@@ -3,6 +3,13 @@
 <head>
     <meta charset="UTF-8">
     <link rel="manifest" href="/manifest.json">
+    <!-- [ios-install] icono y metas de Apple para "Agregar a inicio" -->
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
+    <meta name="apple-mobile-web-app-title" content="La Tanda">
+    <meta name="theme-color" content="#0a0e27">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="msvalidate.01" content="2182FBE4C3E487B7E49B262BD92C832C" />
     <!-- Google Identity Services for Sign In With Google -->
@@ -3228,6 +3235,8 @@ body {
 </style>
     <!-- Turnstile (2026-10-28): no hace nada salvo que /api/public/turnstile-config diga enabled -->
     <script src="js/lt-turnstile.js?v=20261028a"></script>
+    <!-- [registro-origen] 2026-11-07: guarda en sessionStorage la primera visita (utm, dominio, ruta) -->
+    <script src="js/signup-attribution.js?v=20261107ro"></script>
 </head>
 <body>
     <!-- Toast Container -->
@@ -3364,6 +3373,11 @@ body {
                     <i class="fas fa-rocket"></i>
                     Entrar al Ecosistema
                 </button>
+                <!-- [registro-origen] 2026-11-07: lo que ya funciona sin login -->
+                <a href="/explorar-sin-cuenta.html" class="eco-btn eco-btn-secondary">
+                    <i class="fas fa-compass"></i>
+                    Explorá sin cuenta
+                </a>
                 <a href="/whitepaper.html" class="eco-btn eco-btn-secondary">
                     <i class="fas fa-book"></i>
                     Ver Whitepaper
@@ -4314,6 +4328,11 @@ body {
         }
         
         // Handle registration form
+        // [registro-origen] 2026-11-07: nunca lanza; sin script o sin sessionStorage -> undefined.
+        function _ltAttr() {
+            try { return window.LTSignupAttribution ? window.LTSignupAttribution.get() : undefined; } catch (e) { return undefined; }
+        }
+
         async function handleRegister(e) {
             e.preventDefault();
             
@@ -4344,7 +4363,9 @@ body {
                         terms_accepted: true,
                         terms_version: '2026-10-02',
                         guardian_consent: !!(document.getElementById('regGuardianConsent') || {}).checked,
-                        age_declaration: ((document.querySelector('input[name="regAgeDecl"]:checked') || {}).value) || undefined
+                        age_declaration: ((document.querySelector('input[name="regAgeDecl"]:checked') || {}).value) || undefined,
+                        // [registro-origen] 2026-11-07: origen opcional; el servidor lo valida y nunca bloquea.
+                        attribution: _ltAttr()
                 };
                 if (_ts) _ts.addTo(_regBody);
                 const response = await fetch("/api/auth/register", {
@@ -4401,7 +4422,8 @@ body {
                 const res = await fetch("/api/auth/google", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ credential: response.credential })
+                    // [registro-origen] 2026-11-07: el servidor solo lo usa si la cuenta es NUEVA.
+                    body: JSON.stringify({ credential: response.credential, attribution: _ltAttr() })
                 });
 
                 const result = await res.json();
@@ -4561,5 +4583,6 @@ body {
     </script>
     <script src="js/metrics.js?v=1" defer></script>
     <script src="pwa-manager.js?v=2.3.0"></script>
+    <script src="/js/helpers/ios-install-guide.js?v=20261114ios" defer></script>
 </body>
 </html>
