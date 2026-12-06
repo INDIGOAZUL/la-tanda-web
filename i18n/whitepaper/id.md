@@ -459,7 +459,7 @@ produksi blok.
 | Fase                                   | Validator | Seleksi                                                 |
 |----------------------------------------|-----------|---------------------------------------------------------|
 | Fase 1 — Genesis (selesai)             | 7+        | Selesai: 7+ validator aktif, tata kelola on-chain       |
-| Fase 2 — Trusted Set (sedang berjalan) | 15-25     | Testnet berinsentif: validator + mitra infra            |
+| Fase 2 — Trusted Set (sedang berjalan) | 15-25     | Jaringan uji terbuka: delegasi proyek ke validator + mitra infra |
 | Fase 3 — Pertumbuhan                   | 50        | Aplikasi terbuka, berdasarkan stake                     |
 | Fase 4 — Kematangan                    | 100       | Tanpa izin, berdasarkan stake                           |
 | Fase 5 — Terbuka                       | 150+      | Tanpa batas, pasar bebas                                |
@@ -498,13 +498,14 @@ ke token asli La Tanda Chain mengikuti rute ini:
 
 1.  **Testnet Aktif (2026, sedang berjalan):** La Tanda Chain testnet
     (`latanda-testnet-1`) memproduksi blok sejak Februari 2026, dengan
-    validator aktif, tata kelola on-chain, dan testnet berinsentif
-    (lihat 8.3.1)
+    validator aktif, tata kelola on-chain, dan delegasi proyek ke
+    validator terverifikasi (lihat 8.3.2)
 2.  **Putaran pendanaan formal + Tim (tanggal belum ditentukan):**
     putaran investasi setelah pembentukan C-Corp di Delaware, perekrutan
     tim inti, audit keamanan
-3.  **Mainnet + TGE (target internal Q1-2027, bukan komitmen):** Mainnet diluncurkan sebagai chain baru 
-dengan genesis independen, Token Generation Event, IBC diaktifkan
+3.  **Mainnet + TGE (tanpa tanggal pasti):** beralih ke mainnet saat daftar
+    kesiapan selesai (lihat bagian 9). Mainnet diluncurkan sebagai chain baru
+    dengan genesis independen, Token Generation Event, IBC diaktifkan
 4.  **Ekspansi (tanpa tanggal yang dijanjikan):** ekspansi regional 
 (Guatemala, El Salvador), modul asli aktif
 
@@ -513,11 +514,10 @@ dengan genesis independen, Token Generation Event, IBC diaktifkan
 Testnet (`latanda-testnet-1`) dan mainnet (`latanda-1`, pending) adalah 
 chain yang secara teknis terpisah. Strategi resmi adalah sebagai berikut:
 
--   **Testnet mempertahankan parameter saat ini:** 5% inflasi 
-    blok (warisan genesis eksperimental) dipertahankan sebagai 
-    sandbox pengembangan. Tidak akan ada proposal tata kelola 
-    untuk mengubah parameter testnet — mengubah aturan di tengah 
-    jalan menimbulkan gesekan yang tidak perlu dengan validator aktif.
+-   **Testnet dengan inflasi 0% sejak GOV-004 (September 2026):** antara
+    April dan September 2026 berjalan dengan inflasi uji 5% (GOV-003)
+    yang mendistorsi hadiah; tata kelola on-chain menurunkannya ke 0%
+    lewat GOV-004.
 -   **Mainnet lahir bersih dengan model resmi:** 200M tetap, 0% 
     inflasi nyata, hadiah dari pool Staking dan Validator 
     pra-minting. Testnet dapat terus berjalan paralel 
@@ -525,28 +525,18 @@ chain yang secara teknis terpisah. Strategi resmi adalah sebagai berikut:
 -   **Token testnet tidak bermigrasi secara otomatis:** ini adalah play money 
     untuk pengembangan, tidak diwariskan ke genesis mainnet.
 
-### 8.3.2 Program Testnet Berinsentif
+### 8.3.2 Program jaringan uji
 
-Validator, node, dan kontributor aktif selama testnet menerima 
-kompensasi dalam LTD *nyata* di genesis mainnet, didanai dari 
-pool **Komunitas dan Mining**. Pekerjaan mereka di testnet langsung 
-menjadi partisipasi di mainnet:
+Proyek mendelegasikan LTD uji ke validator terverifikasi (tier
+Validator: delegasi 2.000 LTD; tier Infra Partner: delegasi 5.000 LTD)
+dan membayar laporan bug dalam LTD uji. Karena inflasi 0% sejak
+GOV-004, menjalankan validator tidak menghasilkan hadiah blok. LTD
+jaringan uji tidak memiliki nilai moneter.
 
-| Tier                 | Slot    | LTD per slot | Total         | Persyaratan                                         |
-|----------------------|---------|--------------|---------------|-----------------------------------------------------|
-| **Infra Partner**    | 5       | 5.000        | 25.000        | RPC/API publik, explorer, statesync, panduan teknis |
-| **Validator**        | 10      | 2.000        | 20.000        | Uptime >95%, voting tata kelola, tanpa jail         |
-| **Full Node**        | 20      | 500          | 10.000        | Node tersinkronisasi, relay transaksi               |
-| **Bug Reporter**     | Terbuka | 100-1.000    | ~10.000       | Laporan terverifikasi via GitHub issue              |
-| **Buffer tambahan**  | —       | —            | ~35.000       | Cadangan untuk peserta baru hingga mainnet          |
-| **TOTAL**            |         |              | **~100.000**  | 0,05% dari total supply                             |
-
-Program ini menggantikan kebutuhan mengubah parameter testnet 
-via tata kelola. Validator eksternal yang berkontribusi pada 
-bootstrap jaringan menerima kompensasi di mainnet sebagai pengakuan 
-eksplisit atas nilai yang diberikan, bukan bergantung pada hadiah 
-inflasioner testnet yang tidak memiliki nilai ekonomi 
-nyata.
+Tidak ada dari ini yang menjanjikan LTD mainnet maupun pemindahan 1:1.
+Alokasi mainnet akan didasarkan pada kerja nyata, bukan saldo, sesuai
+snapshot 23-Sep-2026; aturan pastinya belum diputuskan (lihat daftar
+kesiapan di bagian 9).
 
 ## 8.4 Ekonomi Validator
 
@@ -622,8 +612,8 @@ pra-minting (40M LTD dialokasikan untuk staking/validator). Tanpa inflasi — su
     (per 24-Sep-2026)
 -   Tata kelola on-chain: 3 proposal disetujui (GOV-001 sampai
     GOV-003, Mar-Apr 2026)
--   Testnet berinsentif dengan tier delegasi (Validator 2K, Infra
-    Partner 5K LTD)
+-   Delegasi proyek per tier (Validator 2K, Infra Partner 5K LTD uji);
+    tanpa hadiah inflasi sejak GOV-004
 -   Bug bounty dan grants untuk kontributor
 -   Perangkat lunak node dan dokumentasi open-source
 
@@ -642,12 +632,26 @@ pra-minting (40M LTD dialokasikan untuk staking/validator). Tanpa inflasi — su
 -   Hash anchor pembayaran (SHA-256 untuk migrasi on-chain mendatang)
     dan dual-write PostgreSQL + chain testnet
 
-## Target internal Q1-2027 (bukan komitmen) — Mainnet + TGE
+## Mainnet + TGE: tanpa tanggal pasti
 
--   Migrasi dari testnet ke mainnet
--   Token Generation Event (TGE — 10M LTD beredar)
--   IBC diaktifkan, staking delegator dibuka
--   Chain menjadi sumber kebenaran
+La Tanda Chain beralih ke mainnet saat daftar ini selesai:
+
+-   ✅ **Jaringan uji beroperasi**, dengan validator independen
+    menandatangani blok.
+-   🔄 **Kekuatan suara tersebar**, tanpa satu operator pun memegang
+    kendali. (Sedang berjalan.)
+-   ⏳ **Audit keamanan** chain dan modul-modulnya.
+-   ⏳ **Genesis baru dengan kunci multisig.**
+-   ⏳ **Alokasi berdasarkan kerja nyata**, bukan saldo, sesuai snapshot
+    23-Sep-2026.
+-   ⏳ **Konsultasi dengan regulator** (CNBS) tentang token.
+-   🔄 **Penggunaan nyata platform.** (Sedang berjalan.)
+
+LTD jaringan uji tidak memiliki nilai moneter.
+
+Saat mainnet diluncurkan: Token Generation Event (TGE — 10M LTD beredar),
+IBC diaktifkan, staking delegator dibuka, dan chain menjadi sumber
+kebenaran.
 
 ## Ekspansi (tanpa tanggal yang dijanjikan)
 

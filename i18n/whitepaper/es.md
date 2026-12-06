@@ -458,7 +458,7 @@ produccion de bloques.
 | Fase                               | Validadores | Seleccion                                               |
 |------------------------------------|-------------|---------------------------------------------------------|
 | Fase 1 — Genesis (completada)      | 7+          | Completada: 7+ validadores activos, gobernanza on-chain |
-| Fase 2 — Trusted Set (en progreso) | 15-25       | Testnet incentivado: validadores + infra partners       |
+| Fase 2 — Trusted Set (en progreso) | 15-25       | Red de prueba abierta: delegacion del proyecto a validadores + infra partners |
 | Fase 3 — Crecimiento               | 50          | Aplicaciones abiertas, por stake                        |
 | Fase 4 — Madurez                   | 100         | Sin permiso, por stake                                  |
 | Fase 5 — Abierta                   | 150+        | Sin limite, mercado libre                               |
@@ -497,12 +497,13 @@ a token nativo de La Tanda Chain sigue esta ruta:
 
 1.  **Testnet Activa (2026, en curso):** La Tanda Chain testnet
     (`latanda-testnet-1`) produciendo bloques desde febrero 2026, con
-    validadores activos, gobernanza on-chain y testnet incentivado (ver
-    8.3.1)
+    validadores activos, gobernanza on-chain y delegacion del proyecto a
+    validadores verificados (ver 8.3.2)
 2.  **Ronda formal + Equipo (fecha por definir):** ronda de inversion
     tras constituir la C-Corp en Delaware, contratacion de equipo core,
     auditoria de seguridad
-3.  **Mainnet + TGE (objetivo interno Q1-2027, no es compromiso):** Mainnet lanzada como chain
+3.  **Mainnet + TGE (sin fecha fija):** pasa a mainnet cuando se complete
+    la lista de preparacion (ver seccion 9). Mainnet lanzada como chain
     nueva con genesis independiente, Token Generation Event, IBC habilitado
 4.  **Expansion (sin fecha comprometida):** expansion regional
     (Guatemala, El Salvador), modulos nativos activos
@@ -512,11 +513,10 @@ a token nativo de La Tanda Chain sigue esta ruta:
 Testnet (`latanda-testnet-1`) y mainnet (`latanda-1`, pendiente) son
 chains tecnicamente separadas. La estrategia oficial es la siguiente:
 
--   **Testnet mantiene sus parametros actuales:** 5% de inflacion de
-    bloque (valor heredado del genesis experimental) se preserva como
-    sandbox de desarrollo. No se ejecutara propuesta de gobernanza para
-    modificar parametros de testnet — cambiar reglas mid-game genera
-    friccion innecesaria con validadores activos.
+-   **Testnet con inflacion 0% desde GOV-004 (septiembre 2026):** entre
+    abril y septiembre de 2026 corrio con 5% de inflacion de prueba
+    (GOV-003), que distorsiono las recompensas; la gobernanza on-chain
+    la llevo a 0% con GOV-004.
 -   **Mainnet nace limpia con el modelo oficial:** 200M fijo, 0%
     inflacion real, recompensas desde el pool Staking y Validadores
     pre-acunado. Testnet puede continuar corriendo en paralelo
@@ -524,28 +524,18 @@ chains tecnicamente separadas. La estrategia oficial es la siguiente:
 -   **Los tokens de testnet no migran automaticamente:** son play money
     de desarrollo, no se heredan al genesis de mainnet.
 
-### 8.3.2 Incentivized Testnet Program
+### 8.3.2 Programa de la red de prueba
 
-Los validadores, nodos y colaboradores activos durante testnet reciben
-compensacion en LTD *real* en el genesis de mainnet, financiada desde el
-pool **Comunidad y Mineria**. Su trabajo en testnet se convierte
-directamente en participacion de mainnet:
+El proyecto delega LTD de prueba a validadores verificados (tier
+Validator: 2,000 LTD de delegacion; tier Infra Partner: 5,000 LTD de
+delegacion) y paga reportes de bugs en LTD de prueba. Como la inflacion
+esta en 0% desde GOV-004, validar no genera recompensas por bloque. El
+LTD de la red de prueba no tiene valor monetario.
 
-| Tier                 | Slots   | LTD por slot | Total         | Requisitos                                         |
-|----------------------|---------|--------------|---------------|----------------------------------------------------|
-| **Infra Partner**    | 5       | 5,000        | 25,000        | RPC/API publico, explorer, statesync, guia tecnica |
-| **Validator**        | 10      | 2,000        | 20,000        | Uptime \>95%, votar en gobernanza, sin jailing     |
-| **Full Node**        | 20      | 500          | 10,000        | Nodo sincronizado, relay de transacciones          |
-| **Bug Reporter**     | Abierto | 100-1,000    | \~10,000      | Reporte verificado via GitHub issue                |
-| **Buffer adicional** | —       | —            | \~35,000      | Reserva para nuevos participantes hasta mainnet    |
-| **TOTAL**            |         |              | **\~100,000** | 0.05% del supply total                             |
-
-Este programa reemplaza cualquier necesidad de modificar los parametros
-de testnet via gobernanza. Los validadores externos que contribuyeron al
-bootstrap de la red reciben su compensacion en mainnet como
-reconocimiento explicito del valor aportado, en vez de depender de
-recompensas inflacionarias de testnet que no tendrian valor economico
-real.
+Nada de esto promete LTD de mainnet ni un traslado 1:1. La asignacion de
+mainnet sera por trabajo real, no por saldo, segun el snapshot del
+23-sep-2026; la regla exacta aun no esta decidida (ver la lista de
+preparacion en la seccion 9).
 
 ## 8.4 Economia de Validadores
 
@@ -622,8 +612,8 @@ treasury pre-acunado (40M LTD asignados a staking/validadores). Sin inflacion �
     activo (al 24-sep-2026)
 -   Gobernanza on-chain: 3 propuestas aprobadas (GOV-001 a GOV-003,
     mar-abr 2026)
--   Testnet incentivado con tiers de delegacion (Validator 2K, Infra
-    Partner 5K LTD)
+-   Delegacion del proyecto por tiers (Validator 2K, Infra Partner 5K
+    LTD de prueba); sin recompensas por inflacion desde GOV-004
 -   Bug bounty y grants para contribuidores
 -   Software de nodo y documentacion open-source
 
@@ -642,12 +632,26 @@ treasury pre-acunado (40M LTD asignados a staking/validadores). Sin inflacion �
 -   Hash anchors de pagos (SHA-256 para futura migracion on-chain) y
     dual-write PostgreSQL + chain testnet
 
-## Objetivo interno Q1-2027 (no es compromiso) — Mainnet + TGE
+## Mainnet + TGE: sin fecha fija
 
--   Migracion de testnet a mainnet
--   Token Generation Event (TGE — 10M LTD circulante)
--   IBC habilitado, staking de delegadores abierto
--   Chain se convierte en fuente de verdad
+La Tanda Chain pasa a mainnet cuando esta lista este completa:
+
+-   ✅ **Red de prueba en operacion**, con validadores independientes
+    firmando bloques.
+-   🔄 **Poder de voto repartido**, sin que ningun operador concentre el
+    control. (En progreso.)
+-   ⏳ **Auditoria de seguridad** de la cadena y sus modulos.
+-   ⏳ **Genesis nueva con llaves multifirma.**
+-   ⏳ **Asignacion por trabajo real**, no por saldo, segun el snapshot
+    del 23-sep-2026.
+-   ⏳ **Consulta con el regulador** (CNBS) sobre el token.
+-   🔄 **Uso real de la plataforma.** (En progreso.)
+
+El LTD de la red de prueba no tiene valor monetario.
+
+Al lanzar mainnet: Token Generation Event (TGE — 10M LTD circulante),
+IBC habilitado, staking de delegadores abierto, y la cadena pasa a ser
+la fuente de verdad.
 
 ## Expansion (sin fecha comprometida)
 

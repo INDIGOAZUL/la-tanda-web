@@ -7,7 +7,7 @@
 [![Chain](https://img.shields.io/badge/chain-latanda--testnet--1-00d4ff)](https://latanda.online/chain/)
 [![Supply](https://img.shields.io/badge/supply-200M%20LTD%20fixed-ffd700)](https://latanda.online/whitepaper.html)
 [![Inflation](https://img.shields.io/badge/inflation-0%25-22c55e)](https://latanda.online/whitepaper.html)
-[![Mainnet](https://img.shields.io/badge/mainnet-objetivo%20Q1--2027%20(no%20compromiso)-8b5cf6)](https://latanda.online/chain/)
+[![Mainnet](https://img.shields.io/badge/mainnet-sin%20fecha%20fija-8b5cf6)](https://latanda.online/chain/#mainnet-estado)
 
 **[English](#english) · [Español](#español)**
 
@@ -67,7 +67,7 @@ We are **early-stage and real**. These are the actual figures from our productio
 
 | Pool | % | Amount | Use |
 |---|---|---|---|
-| Community & Mining | 30% | 60M LTD | User rewards, Incentivized Testnet |
+| Community & Mining | 30% | 60M LTD | User rewards, testnet program |
 | Staking & Validators | 20% | 40M LTD | Pre-minted rewards, programmed distribution (no published yield figure)* |
 | Development Fund | 12% | 24M LTD | 6-month cliff + 3-year linear |
 | Team & Founders | 12% | 24M LTD | 1-year cliff + 2-year linear |
@@ -94,19 +94,26 @@ A sovereign blockchain built with **Cosmos SDK + CometBFT**, purpose-built for c
 - **Consensus**: CometBFT (BFT, Delegated Proof of Stake)
 - **Validators**: **36 bonded / 45 registered** (2026-09-09; live count at https://latanda.online/api/public/metrics) — genesis, PRO Delegators, drops, UTSA/lesnik, OwlStake, StakerHouse, ANODE.TEAM, AlxVoy, VALIDARIOS, narkosha, oleg1, + community
 - **Governance**: active, 3 proposals passed
-- **Mainnet**: internal target **Q1-2027**, conditional on legal counsel; not a commitment
+- **Mainnet**: **no fixed date** — see the readiness checklist below
 - **Explorer (community)**: https://exp.utsa.tech/latanda/staking
 
-### Incentivized Testnet Program
+### Mainnet: no fixed date
 
-~100K LTD reserved for validators who join before mainnet:
+La Tanda Chain moves to mainnet when this checklist is complete:
 
-| Tier | Slots | Reward at genesis |
-|---|---|---|
-| Infra Partner | 5 (4 taken) | 5,000 LTD |
-| Validator | 10 | 2,000 LTD |
-| Full Node | 20 | 500 LTD |
-| Bug Reporter | open | 100–1,000 LTD |
+- ✅ **Testnet running**, with independent validators signing blocks.
+- 🔄 **Voting power spread out**, with no single operator holding control. (In progress.)
+- ⏳ **Security audit** of the chain and its modules.
+- ⏳ **New genesis with multisig keys.**
+- ⏳ **Allocation based on real work**, not on balance, using the Sep 23, 2026 snapshot.
+- ⏳ **Consultation with the regulator** (CNBS, Honduras) about the token.
+- 🔄 **Real use of the platform.** (In progress.)
+
+Testnet LTD has no monetary value.
+
+### Testnet program
+
+The project delegates testnet LTD to verified validators (Validator tier: 2,000 LTD delegation; Infra Partner tier: 5,000 LTD delegation) and pays bug reports in testnet LTD. Inflation has been 0% since GOV-004 (Sep 2026), so validating does not earn block rewards. None of this is a promise of mainnet LTD: mainnet allocation will be based on real work, per the checklist above.
 
 **How to join**: [Node Operator Guide](./chain/la-tanda-chain-node-guide.md) · [Beginner's Guide](./chain/la-tanda-node-beginner-guide.md) · [latanda.online/chain](https://latanda.online/chain/)
 
@@ -128,7 +135,7 @@ A sovereign blockchain built with **Cosmos SDK + CometBFT**, purpose-built for c
 1. Read the guide: [chain/la-tanda-chain-node-guide.md](https://latanda.online/chain/la-tanda-chain-node-guide.md) (new to node operation? start with the [beginner's guide](https://latanda.online/chain/la-tanda-node-beginner-guide.md))
 2. One-line install: `wget -q https://latanda.online/chain/node-setup.sh -O node-setup.sh && chmod +x node-setup.sh && ./node-setup.sh`
 3. Chain page with seeds: https://latanda.online/chain/
-4. Join the Incentivized Testnet Program by sending 10 testnet LTD + a create-validator tx
+4. Join the testnet program by sending 10 testnet LTD + a create-validator tx
 
 ## 🛠️ Development Setup
 
@@ -288,7 +295,7 @@ Estamos **en etapa temprana, y es real**. Estas son las cifras reales de nuestra
 
 | Pool | % | Amount | Uso |
 |---|---|---|---|
-| Comunidad y Minería | 30% | 60M LTD | Recompensas usuarios, Incentivized Testnet |
+| Comunidad y Minería | 30% | 60M LTD | Recompensas usuarios, programa de la red de prueba |
 | Staking y Validadores | 20% | 40M LTD | Rewards pre-acuñados, distribución programada (sin cifra de rendimiento publicada)* |
 | Fondo de Desarrollo | 12% | 24M LTD | 6 meses cliff + 3 años linear |
 | Equipo y Fundadores | 12% | 24M LTD | 1 año cliff + 2 años linear |
@@ -315,19 +322,26 @@ Blockchain soberana construida con **Cosmos SDK + CometBFT**, específicamente d
 - **Consensus**: CometBFT (BFT, Delegated Proof of Stake)
 - **Validadores**: **36 bonded / 45 registrados** (2026-09-09; conteo en vivo en https://latanda.online/api/public/metrics) — genesis, PRO Delegators, drops, UTSA/lesnik, OwlStake, StakerHouse, ANODE.TEAM, AlxVoy, VALIDARIOS, narkosha, oleg1, +community
 - **Governance**: activa, 3 propuestas pasadas
-- **Mainnet**: objetivo interno Q1-2027, condicionado a asesoría legal; no es compromiso
+- **Mainnet**: **sin fecha fija** — ver el estado de preparación abajo
 - **Explorer (community)**: https://exp.utsa.tech/latanda/staking
 
-### Incentivized Testnet Program
+### Mainnet: sin fecha fija
 
-Reservados ~100K LTD para validadores que se suman antes del mainnet:
+La Tanda Chain pasa a mainnet cuando esta lista esté completa:
 
-| Tier | Slots | Reward al genesis |
-|---|---|---|
-| Infra Partner | 5 (4 ocupados) | 5,000 LTD |
-| Validator | 10 | 2,000 LTD |
-| Full Node | 20 | 500 LTD |
-| Bug Reporter | abierto | 100-1,000 LTD |
+- ✅ **Red de prueba en operación**, con validadores independientes firmando bloques.
+- 🔄 **Poder de voto repartido**, sin que ningún operador concentre el control. (En progreso.)
+- ⏳ **Auditoría de seguridad** de la cadena y sus módulos.
+- ⏳ **Génesis nueva con llaves multifirma.**
+- ⏳ **Asignación por trabajo real**, no por saldo, según el snapshot del 23-sep-2026.
+- ⏳ **Consulta con el regulador** (CNBS) sobre el token.
+- 🔄 **Uso real de la plataforma.** (En progreso.)
+
+El LTD de la red de prueba no tiene valor monetario.
+
+### Programa de la red de prueba
+
+El proyecto delega LTD de prueba a validadores verificados (tier Validator: 2,000 LTD de delegación; tier Infra Partner: 5,000 LTD de delegación) y paga reportes de bugs en LTD de prueba. La inflación está en 0% desde GOV-004 (septiembre 2026), así que validar no genera recompensas por bloque. Nada de esto promete LTD de mainnet: la asignación de mainnet será por trabajo real, según la lista de arriba.
 
 **Cómo sumarte**: [Guía de Node Operator](./chain/la-tanda-chain-node-guide.md) · [Guía para principiantes](./chain/la-tanda-node-beginner-guide.md) · [latanda.online/chain](https://latanda.online/chain/)
 
@@ -349,7 +363,7 @@ Reservados ~100K LTD para validadores que se suman antes del mainnet:
 1. Lee la guía: [chain/la-tanda-chain-node-guide.md](https://latanda.online/chain/la-tanda-chain-node-guide.md) (¿primera vez? empieza por la [guía para principiantes](https://latanda.online/chain/la-tanda-node-beginner-guide.md))
 2. Instalación one-line: `wget -q https://latanda.online/chain/node-setup.sh -O node-setup.sh && chmod +x node-setup.sh && ./node-setup.sh`
 3. Chain page con seeds: https://latanda.online/chain/
-4. Únete al Incentivized Testnet Program enviando 10 LTD testnet + create-validator tx
+4. Únete al programa de la red de prueba enviando 10 LTD testnet + create-validator tx
 
 ## 🛠️ Entorno de desarrollo
 
