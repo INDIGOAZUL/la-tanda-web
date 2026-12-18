@@ -22,6 +22,13 @@ class NotificationCenter {
         this.timeRefreshInterval = null;
         this._apiLoaded = false;
 
+        // #87: push permission banner timing
+        this.pushActiveSecondsRequired = 30;
+        this.pushIdleMs = 5000; // an interaction keeps the user "active" this long
+        this.pushCooldownMs = 7 * 24 * 60 * 60 * 1000; // after every dismiss or deny
+        this.pushMaxPrompts = 3;
+        this._pushGate = null;
+
         this.initFirebase();
         this.init();
     }
@@ -82,7 +89,7 @@ class NotificationCenter {
     }
 
     getAuthHeaders() {
-        const token = localStorage.getItem("auth_token") || sessionStorage.getItem("auth_token") || "";
+        const token = localStorage.getItem("auth_token") || localStorage.getItem("authToken") || "";
         return token ? { "Authorization": "Bearer " + token } : {};
     }
 
@@ -1299,31 +1306,130 @@ class NotificationCenter {
 
     // ===== WEB PUSH SUBSCRIPTION =====
 
-    initPushSubscription() {
+    async initPushSubscription() {
+        // iOS Safari only has PushManager in web apps added to the home screen
+        // (iOS 16.4+), so a normal Safari tab stops here and never sees the banner.
         if (!("Notification" in window) || !("PushManager" in window)) return;
         if (Notification.permission === "denied") return;
 
-        // If already granted, silently subscribe
+        // If already granted, silently subscribe, unless push is turned off
         if (Notification.permission === "granted") {
-            this.subscribeToPush();
+            if (await this.isPushEnabled()) this.subscribeToPush();
             return;
         }
 
-        // Smart push permission timing — max 3 prompts with progressive delay
-        const promptCount = parseInt(localStorage.getItem("push_prompt_count") || "0", 10);
-        if (promptCount >= 3) return;
+        // #87: max 3 prompts, and 7 days after every dismiss or deny
+        const promptCount = parseInt(localStorage.getItem("push_prompt_count") || "0", 10) || 0;
+        if (promptCount >= this.pushMaxPrompts) return;
 
-        const dismissed = localStorage.getItem("push_banner_dismissed");
-        if (dismissed) {
-            const elapsed = Date.now() - parseInt(dismissed, 10);
-            // 1st dismiss → wait 1 day, 2nd → wait 7 days
-            const waitMs = promptCount <= 1 ? 86400000 : 604800000;
-            if (elapsed < waitMs) return;
+        const dismissed = parseInt(localStorage.getItem("push_banner_dismissed") || "0", 10) || 0;
+        if (dismissed && Date.now() - dismissed < this.pushCooldownMs) return;
+
+        this.startPushActivityGate();
+    }
+
+    // #87: Reads push_enabled from the user's notification preferences.
+    // A failed request counts as "off", so the banner never shows against a
+    // setting we could not read. A missing field counts as "on", the same
+    // default savePreferences() uses.
+    async isPushEnabled() {
+        let prefs = this.preferences;
+        if (!prefs) {
+            try {
+                const response = await fetch(this.apiBase + "/api/notifications/preferences", {
+                    method: "GET",
+                    headers: Object.assign({}, this.getAuthHeaders(), { "Content-Type": "application/json" })
+                });
+                if (!response.ok) return false;
+                const result = await response.json();
+                prefs = result.data || result;
+            } catch (e) {
+                return false;
+            }
         }
+        if (!prefs || prefs.push_enabled === undefined || prefs.push_enabled === null) return true;
+        return Boolean(prefs.push_enabled);
+    }
 
-        // Delay: 30s on first visit, 15s on subsequent
-        const delay = promptCount === 0 ? 30000 : 15000;
-        setTimeout(() => this.showPushBanner(), delay);
+    // #87: Shows the banner after 30 seconds of active use. A second counts
+    // only while the tab is visible and the user tapped, clicked, scrolled or
+    // typed within the last pushIdleMs. Scrolling is detected through the input
+    // that causes it (touchmove for swipes, wheel, keydown), not
+    // the "scroll" event: after a reload home-dashboard fires dozens of scroll
+    // events on its own (scroll restoration, content loading in), with no user
+    // input at all. The count is kept in sessionStorage,
+    // so it carries over page changes within one visit. Once it reaches 30 the
+    // gate does not run again in that session, so an ignored banner does not
+    // follow the user from page to page.
+    startPushActivityGate() {
+        if (this._pushGate) return;
+
+        let active = 0;
+        try {
+            active = parseInt(sessionStorage.getItem("push_active_seconds") || "0", 10) || 0;
+        } catch (e) {}
+        if (active >= this.pushActiveSecondsRequired) return;
+
+        const gate = {
+            events: ["pointerdown", "touchmove", "wheel", "keydown"],
+            lastActivity: 0,
+            timer: null,
+            onActivity: null
+        };
+
+        const tick = () => {
+            const idle = Date.now() - gate.lastActivity > this.pushIdleMs;
+            if (document.visibilityState !== "visible" || idle) {
+                // Pause until the next interaction restarts the timer
+                clearInterval(gate.timer);
+                gate.timer = null;
+                return;
+            }
+            active += 1;
+            try {
+                sessionStorage.setItem("push_active_seconds", String(active));
+            } catch (e) {}
+            if (active >= this.pushActiveSecondsRequired) {
+                this.stopPushActivityGate();
+                this.maybeShowPushBanner();
+            }
+        };
+
+        gate.onActivity = () => {
+            gate.lastActivity = Date.now();
+            if (!gate.timer) gate.timer = setInterval(tick, 1000);
+        };
+
+        // Capture phase, so input inside any container counts, even if a handler
+        // stops propagation
+        gate.events.forEach(type => {
+            document.addEventListener(type, gate.onActivity, { capture: true, passive: true });
+        });
+        this._pushGate = gate;
+    }
+
+    stopPushActivityGate() {
+        const gate = this._pushGate;
+        if (!gate) return;
+        gate.events.forEach(type => {
+            document.removeEventListener(type, gate.onActivity, { capture: true });
+        });
+        clearInterval(gate.timer);
+        this._pushGate = null;
+    }
+
+    async maybeShowPushBanner() {
+        if (Notification.permission !== "default") return;
+        if (!(await this.isPushEnabled())) return;
+        this.showPushBanner();
+    }
+
+    // #87: Dismissing the banner and denying or closing the browser prompt
+    // are treated the same: one more prompt used, then a 7-day wait.
+    recordPushPromptDeclined() {
+        const count = parseInt(localStorage.getItem("push_prompt_count") || "0", 10) || 0;
+        localStorage.setItem("push_prompt_count", String(count + 1));
+        localStorage.setItem("push_banner_dismissed", String(Date.now()));
     }
 
     showPushBanner() {
@@ -1347,10 +1453,12 @@ class NotificationCenter {
                     color: #e0e0e0; font-size: 13px;
                 }
                 .push-banner-content i.fa-bell { color: #00ffff; font-size: 18px; flex-shrink: 0; }
+                .push-banner-content span { flex: 1; min-width: 0; }
                 .push-banner-btn {
                     background: linear-gradient(135deg, #00ffff, #0088ff); color: #000;
                     border: none; border-radius: 8px; padding: 6px 14px;
                     font-weight: 600; cursor: pointer; white-space: nowrap; font-size: 12px;
+                    flex-shrink: 0; /* #87: on phones the button shrank to 45px and cut "Activar" */
                 }
                 .push-banner-dismiss {
                     background: none; border: none; color: #666; cursor: pointer;
@@ -1385,13 +1493,14 @@ class NotificationCenter {
             if (permission === "granted") {
                 await this.subscribeToPush();
                 this.showToast({ type: "success", message: t("messages.push_enabled", {defaultValue:"Notificaciones activadas — te avisaremos de pagos y turnos"}) });
+            } else {
+                // Denied, or the browser prompt was closed without an answer
+                this.recordPushPromptDeclined();
             }
         });
         document.getElementById("pushBannerDismiss").addEventListener("click", () => {
             banner.remove();
-            const count = parseInt(localStorage.getItem("push_prompt_count") || "0", 10);
-            localStorage.setItem("push_prompt_count", String(count + 1));
-            localStorage.setItem("push_banner_dismissed", String(Date.now()));
+            this.recordPushPromptDeclined();
         });
     }
 
