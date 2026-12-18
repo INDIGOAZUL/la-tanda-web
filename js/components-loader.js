@@ -260,3 +260,67 @@ if (window.__ltnNavV2) {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function(){ LaTandaComponentLoader.loadNavV2(); });
     else LaTandaComponentLoader.loadNavV2();
 }
+
+// === Light/dark theme toggle (#84) ===
+(function () {
+    // Only pages that load dashboard-layout.css have light theme styles
+    if (!document.querySelector('link[href*="dashboard-layout.css"]')) return;
+
+    function isLight() {
+        return document.documentElement.getAttribute('data-theme') === 'light';
+    }
+
+    function paint(btn) {
+        var light = isLight();
+        btn.setAttribute('aria-pressed', light ? 'true' : 'false');
+        btn.firstChild.className = 'fas ' + (light ? 'fa-moon' : 'fa-sun');
+        btn.lastChild.textContent = light ? 'Tema oscuro' : 'Tema claro';
+    }
+
+    function createButton(className) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'theme-toggle ' + className;
+        btn.setAttribute('data-action', 'toggle-theme');
+        btn.appendChild(document.createElement('i')).setAttribute('aria-hidden', 'true');
+        btn.appendChild(document.createElement('span'));
+        paint(btn);
+        return btn;
+    }
+
+    function mount() {
+        // Nav v2 (rail and drawer): above the account footer
+        document.querySelectorAll('.ltn-nav > .ltn-foot').forEach(function (foot) {
+            if (!foot.parentNode.querySelector('.theme-toggle')) {
+                foot.parentNode.insertBefore(createButton('theme-toggle-v2'), foot);
+            }
+        });
+        // Legacy nav (?nav=off): below the "Mas" dropdown, and in the mobile drawer
+        var more = document.getElementById('navMoreBtn');
+        if (more && !more.parentNode.querySelector('.theme-toggle')) {
+            more.parentNode.insertBefore(createButton('nav-menu-item'), more.nextSibling);
+        }
+        var drawer = document.querySelector('.mobile-drawer-nav');
+        if (drawer && !drawer.querySelector('.theme-toggle')) {
+            drawer.appendChild(createButton('mobile-drawer-item'));
+        }
+    }
+
+    document.addEventListener('click', function (e) {
+        if (!e.target.closest('[data-action="toggle-theme"]')) return;
+        var light = !isLight();
+        if (light) document.documentElement.setAttribute('data-theme', 'light');
+        else document.documentElement.removeAttribute('data-theme');
+        window._safeSetItem('theme_preference', light ? 'light' : 'dark');
+        document.querySelectorAll('.theme-toggle').forEach(paint);
+    });
+
+    function start() {
+        mount();
+        // The nav is injected asynchronously
+        new MutationObserver(mount).observe(document.body, { childList: true, subtree: true });
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+    else start();
+})();
