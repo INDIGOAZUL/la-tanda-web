@@ -43,6 +43,15 @@ class NotificationCenter {
         this._actionState = new Map(); // notification id -> "loading:<action>" | "confirm" | "review"
         this._listAccount = null; // whose notifications are loaded
 
+        // #268: unread count, the same in every tab
+        this.syncKey = "notification_sync_" + this.userId;
+        this._channel = null;
+        this._syncCount = 0;
+        this._unreadOutside = 0; // unread on the server, but not in a loaded page
+        this._recentWrites = new Map(); // notification id -> { read | deleted, doneAt }
+        this._readAllDoneAt = 0;
+        this._titlePrefix = "";
+
         // #87: push permission banner timing
         this.pushActiveSecondsRequired = 30;
         this.pushIdleMs = 5000; // an interaction keeps the user "active" this long
@@ -83,6 +92,7 @@ class NotificationCenter {
             return;
         }
         this.attachEventListeners();
+        this.initSync();
         this.loadNotificationsFromAPI();
         this.startPolling();
         this.initPushSubscription();
@@ -131,6 +141,7 @@ class NotificationCenter {
     }
 
     async _fetchNotifications(append, limit) {
+        const startedAt = Date.now();
         const account = this._tokenAccount();
         try {
             const offset = append ? this.notifications.length + this._appendSkew : 0;
@@ -145,7 +156,7 @@ class NotificationCenter {
 
             if (result.success && result.data && result.data.notifications) {
                 this._listAccount = account;
-                const mapped = result.data.notifications.map(n => ({
+                let mapped = result.data.notifications.map(n => ({
                     id: n.id,
                     type: this.mapNotificationType(n.type),
                     icon: n.icon || this.getIconForType(n.type),
@@ -158,6 +169,10 @@ class NotificationCenter {
                     urgent: this.isUrgentType(n.type)
                 }));
 
+                const received = mapped.length; // before deleted ones are taken out
+                const unread = this._applyRecentWrites(mapped, Number(result.data.unread) || 0, startedAt);
+                mapped = mapped.filter(n => !n._deleted);
+
                 if (append) {
                     // Deduplicate by id
                     const existingIds = new Set(this.notifications.map(n => n.id));
@@ -165,25 +180,25 @@ class NotificationCenter {
                     this.notifications = this.notifications.concat(newItems);
                     // Items that arrived since the last load shift the pages. Without
                     // the skew, a page of duplicates would be requested forever.
-                    this._appendSkew += mapped.length - newItems.length;
-                    this.loadedAll = mapped.length < limit;
+                    this._appendSkew += received - newItems.length;
+                    this.loadedAll = received < limit;
                 } else {
                     // Keep the older pages that are already loaded, so polling does not
                     // cut a long list or an expanded group back to the first page
-                    const older = this._apiLoaded && mapped.length >= limit ? this._olderThanPage(mapped) : [];
+                    const older = this._apiLoaded && received >= limit ? this._olderThanPage(mapped) : [];
                     this.notifications = mapped.concat(older);
-                    if (older.length === 0) this.loadedAll = mapped.length < limit;
+                    if (older.length === 0) this.loadedAll = received < limit;
                     this._appendSkew = 0;
                     this._apiLoaded = true;
                 }
 
                 const prevUnread = this.unreadCount;
-                this.unreadCount = result.data.unread || this.notifications.filter(n => !n.read).length;
-                if (this.unreadCount > prevUnread && prevUnread > 0) {
+                this._setUnreadTotal(unread);
+                if (!append && this.unreadCount > prevUnread && prevUnread > 0) {
                     this.playNotificationSound();
                 }
+                if (this.unreadCount !== prevUnread) this._broadcast("count");
                 this.saveToLocalStorage();
-                this.updateUnreadCount();
                 this._updateSyncStatus(true);
                 this.renderNotifications();
                 return true;
@@ -196,6 +211,38 @@ class NotificationCenter {
             if (this._apiLoaded) this.renderNotifications(); else this.loadFromLocalStorage();
             return false;
         }
+    }
+
+    // A response that was requested before a local change was saved still has the
+    // old state. Opening the panel starts a request, so a quick tap on "read" hits this.
+    // Corrects the items in place and returns the corrected unread total.
+    _applyRecentWrites(items, unread, startedAt) {
+        if (this._readAllDoneAt > startedAt) {
+            items.forEach(n => { n.read = true; });
+            unread = 0;
+        }
+        this._recentWrites.forEach((write, id) => {
+            if (write.doneAt < startedAt) {
+                this._recentWrites.delete(id);
+                return;
+            }
+            const item = items.find(n => String(n.id) === id);
+            if (!item) return;
+            if (write.deleted) {
+                if (!item.read) unread--;
+                item._deleted = true;
+            } else if (item.read !== write.read) {
+                item.read = write.read;
+                unread += write.read ? -1 : 1;
+            }
+        });
+        return unread;
+    }
+
+    _setUnreadTotal(total) {
+        const loaded = this.notifications.filter(n => !n.read).length;
+        this._unreadOutside = Math.max(0, total - loaded);
+        this.updateUnreadCount();
     }
 
     // Loaded entries that come after the given first page. Empty when the page and
@@ -904,13 +951,14 @@ class NotificationCenter {
             this.actionResults[this._resultKey(notification)] = { result: answer.result === "ok" ? decision : answer.result, t: Date.now() };
             this.writeStoredObject(this.actionsKey, this.actionResults, 200);
             this._setRead([id], true);
-            if (wasUnread) this._postRead([id]);
+            if (wasUnread) this._postRead([id]); else this._settleWrites([id]);
             if (answer.message) this.showToast({ type: "success", message: answer.message });
             return;
         }
 
         if (answer.review || before) this._actionState.set(id, "review");
-        if (wasUnread) this._setRead([id], false); else this.renderNotifications();
+        this._setRead([id], !wasUnread);
+        this._settleWrites([id]);
         this.showToast({ type: answer.review ? "warning" : "error", message: answer.message });
     }
 
@@ -966,6 +1014,68 @@ class NotificationCenter {
         window.location.href = "/groups-advanced-system.html?pay=" + encodeURIComponent(groupId);
     }
 
+    // ===== TAB SYNC (#268) =====
+
+    initSync() {
+        try {
+            this._channel = new BroadcastChannel("notifications");
+            this._channel.onmessage = (e) => this._onSyncMessage(e.data);
+        } catch (e) {
+            // Safari before 15.4 has no BroadcastChannel: use the storage event
+            window.addEventListener("storage", (e) => {
+                if (e.key !== this.syncKey || !e.newValue) return;
+                try { this._onSyncMessage(JSON.parse(e.newValue)); } catch (err) {}
+            });
+        }
+
+        // A page restored by the back button missed the messages in between
+        window.addEventListener("pageshow", (e) => {
+            if (e.persisted) this.loadNotificationsFromAPI();
+        });
+
+        // Some pages set their title late (perfil.html: the user's name)
+        const title = document.querySelector("head > title");
+        if (title) {
+            new MutationObserver(() => this._updateTitle())
+                .observe(title, { childList: true, characterData: true, subtree: true });
+        }
+    }
+
+    // kind: "read" | "unread" | "delete" (with ids), "read-all" or "count"
+    _broadcast(kind, ids) {
+        const message = { userId: this.userId, kind: kind, ids: ids || [], unread: this.unreadCount };
+        if (this._channel) {
+            this._channel.postMessage(message);
+            return;
+        }
+        // The storage event only fires when the value changes, so number the messages
+        message.n = Date.now() + "-" + (++this._syncCount);
+        try { localStorage.setItem(this.syncKey, JSON.stringify(message)); } catch (e) {}
+    }
+
+    _onSyncMessage(message) {
+        if (!message || message.userId !== this.userId || !Array.isArray(message.ids)) return;
+        const ids = new Set(message.ids.map(String));
+        // The other tab may still be saving: distrust responses requested before that
+        const doneAt = Date.now() + 3000;
+
+        if (message.kind === "read" || message.kind === "unread") {
+            const read = message.kind === "read";
+            this.notifications.forEach(n => { if (ids.has(String(n.id))) n.read = read; });
+            ids.forEach(id => this._recentWrites.set(id, { read: read, doneAt: doneAt }));
+        } else if (message.kind === "delete") {
+            this.notifications = this.notifications.filter(n => !ids.has(String(n.id)));
+            ids.forEach(id => this._recentWrites.set(id, { deleted: true, doneAt: doneAt }));
+        } else if (message.kind === "read-all") {
+            this.notifications.forEach(n => { n.read = true; });
+            this._readAllDoneAt = doneAt;
+        }
+
+        this.actionResults = this.readStoredObject(this.actionsKey);
+        this._setUnreadTotal(Number(message.unread) || 0);
+        this.renderNotifications();
+    }
+
     startPolling() {
         if (!this.pollingEnabled) return;
         this.pollingInterval = setInterval(() => this.loadNotificationsFromAPI(), this.pollIntervalMs);
@@ -1002,7 +1112,7 @@ class NotificationCenter {
         panel.innerHTML = `
             <div class="notification-header">
                 <div class="nc-header-top">
-                    <h3><i class="fas fa-bell"></i> Notificaciones</h3>
+                    <h3><i class="fas fa-bell"></i> Notificaciones <span class="nc-unread-count"></span></h3>
                     <div class="notification-header-actions">
                         <button class="prefs-settings-btn" title="Preferencias" id="openPrefsBtn">
                             <i class="fas fa-cog"></i>
@@ -1348,7 +1458,7 @@ class NotificationCenter {
     // v4.16.12: Update unread counts per tab
     _updateTabCounts() {
         const unread = this.notifications.filter(n => !n.read);
-        const counts = { all: unread.length, transactions: 0, tandas: 0, social: 0, store: 0, moderation: 0, system: 0 };
+        const counts = { all: this.unreadCount, transactions: 0, tandas: 0, social: 0, store: 0, moderation: 0, system: 0 };
         unread.forEach(n => { if (counts[n.type] !== undefined) counts[n.type]++; });
         ['all', 'transactions', 'tandas', 'social', 'store', 'moderation', 'system'].forEach(k => {
             document.querySelectorAll('[data-nc-count="' + k + '"]').forEach(el => {
@@ -1449,19 +1559,8 @@ class NotificationCenter {
         const notification = this.notifications.find(n => String(n.id) === String(notificationId));
         if (!notification || notification.read) return;
 
-        notification.read = true;
-        this.updateUnreadCount();
-        this.renderNotifications();
-        this.saveToLocalStorage();
-
-        try {
-            await fetch(this.apiBase + "/api/notifications/read/" + notificationId, {
-                method: "POST",
-                headers: Object.assign({}, this.getAuthHeaders(), { "Content-Type": "application/json" }),
-                body: JSON.stringify({})
-            });
-        } catch (error) {
-        }
+        this._setRead([String(notification.id)], true);
+        await this._postRead([String(notification.id)]);
     }
 
     // Marks every member of the group, also those that are not loaded yet
@@ -1483,15 +1582,26 @@ class NotificationCenter {
         const failed = await this._postRead(ids);
         if (failed.length > 0) {
             this._setRead(failed, false);
+            this._settleWrites(failed);
             this.showToast({ type: "error", message: "No se pudieron marcar " + failed.length + " notificaciones" });
         }
     }
 
+    // Local state only. The write stays open until _settleWrites().
     _setRead(ids, read) {
         this.notifications.forEach(n => { if (ids.includes(String(n.id))) n.read = read; });
+        ids.forEach(id => this._recentWrites.set(id, { read: read, doneAt: Infinity }));
         this.updateUnreadCount();
         this.renderNotifications();
         this.saveToLocalStorage();
+        this._broadcast(read ? "read" : "unread", ids);
+    }
+
+    _settleWrites(ids) {
+        ids.forEach(id => {
+            const write = this._recentWrites.get(id);
+            if (write) write.doneAt = Date.now();
+        });
     }
 
     // There is no bulk endpoint: one request per id, five at a time. Returns the failed ids.
@@ -1515,19 +1625,21 @@ class NotificationCenter {
             }
         };
         await Promise.all(Array.from({ length: Math.min(5, ids.length) }, worker));
+        this._settleWrites(ids);
         return failed;
     }
 
     async markAllAsRead() {
         if (this._markingAllRead) return;
-        const unread = this.notifications.filter(n => !n.read);
-        if (unread.length === 0) return;
+        if (this.unreadCount === 0) return;
         this._markingAllRead = true;
 
         this.notifications.forEach(n => n.read = true);
-        this.updateUnreadCount();
+        this._readAllDoneAt = Infinity;
+        this._setUnreadTotal(0);
         this.renderNotifications();
         this.saveToLocalStorage();
+        this._broadcast("read-all");
 
         try {
             await fetch(this.apiBase + "/api/notifications/read-all", {
@@ -1536,17 +1648,19 @@ class NotificationCenter {
                 body: JSON.stringify({})
             });
         } catch (error) {
-        this._markingAllRead = false;
         }
+        this._readAllDoneAt = Date.now();
         this._markingAllRead = false;
     }
 
     async deleteNotification(notificationId) {
         // Remove from local array
         this.notifications = this.notifications.filter(n => String(n.id) !== String(notificationId));
+        this._recentWrites.set(String(notificationId), { deleted: true, doneAt: Infinity });
         this.updateUnreadCount();
         this.renderNotifications();
         this.saveToLocalStorage();
+        this._broadcast("delete", [String(notificationId)]);
 
         // Delete from server (non-blocking)
         try {
@@ -1555,17 +1669,20 @@ class NotificationCenter {
                 headers: Object.assign({}, this.getAuthHeaders(), { "Content-Type": "application/json" })
             });
         } catch (_) {}
+        this._settleWrites([String(notificationId)]);
     }
 
     updateUnreadCount() {
-        this.unreadCount = this.notifications.filter(n => !n.read).length;
+        this.unreadCount = this.notifications.filter(n => !n.read).length + this._unreadOutside;
         this.updateBadge();
         this._updateTabCounts();
     }
 
     updateBadge() {
-        const badge = document.getElementById("notifBadge") || document.querySelector(".notification-badge, .notification-dot, #notificationCount");
-        if (badge) {
+        // #requests-badge (web3-dashboard) shares the class but counts something else
+        const badges = document.querySelectorAll("#notifBadge, #notificationCount, .notification-dot, "
+            + ".notification-badge:not(#requests-badge), .nc-unread-count");
+        badges.forEach(badge => {
             badge.textContent = this.unreadCount > 99 ? "99+" : this.unreadCount;
             badge.style.display = this.unreadCount > 0 ? "flex" : "none";
             if (this.unreadCount >= 5) {
@@ -1573,7 +1690,16 @@ class NotificationCenter {
             } else {
                 badge.classList.remove("urgent");
             }
-        }
+        });
+        this._updateTitle();
+    }
+
+    // "(3) Inicio - La Tanda". Only takes off the prefix that was set here.
+    _updateTitle() {
+        let title = document.title;
+        if (this._titlePrefix && title.startsWith(this._titlePrefix)) title = title.slice(this._titlePrefix.length);
+        this._titlePrefix = this.unreadCount > 0 ? "(" + (this.unreadCount > 99 ? "99+" : this.unreadCount) + ") " : "";
+        if (document.title !== this._titlePrefix + title) document.title = this._titlePrefix + title;
     }
 
     async refresh() {
