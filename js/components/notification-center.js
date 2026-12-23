@@ -32,6 +32,13 @@ class NotificationCenter {
         this._appendSkew = 0;
         this._appendPromise = null;
 
+        // #268: inline actions
+        this.actionTimeoutMs = 15000;
+        this.actionsKey = "notification_actions_" + this.userId;
+        this.actionResults = this.readStoredObject(this.actionsKey); // _resultKey() -> { result, t }
+        this._actionState = new Map(); // notification id -> "loading:<action>" | "confirm" | "review"
+        this._listAccount = null; // whose notifications are loaded
+
         // #87: push permission banner timing
         this.pushActiveSecondsRequired = 30;
         this.pushIdleMs = 5000; // an interaction keeps the user "active" this long
@@ -120,6 +127,7 @@ class NotificationCenter {
     }
 
     async _fetchNotifications(append, limit) {
+        const account = this._tokenAccount();
         try {
             const offset = append ? this.notifications.length + this._appendSkew : 0;
             const response = await fetch(this.apiBase + "/api/notifications?limit=" + limit + "&offset=" + offset, {
@@ -132,6 +140,7 @@ class NotificationCenter {
             const result = await response.json();
 
             if (result.success && result.data && result.data.notifications) {
+                this._listAccount = account;
                 const mapped = result.data.notifications.map(n => ({
                     id: n.id,
                     type: this.mapNotificationType(n.type),
@@ -239,6 +248,7 @@ class NotificationCenter {
             "recruitment_reminder": "system",
             // v4.16.12: Social
             "new_follower": "social", "social_repost": "social",
+            "follow_request": "social", "connect_request": "social",
             "social_like": "social", "social_comment": "social",
             // comments-polish 2026-10-14: comment reply/mention are social
             "comment_mention": "social", "social_reply": "social",
@@ -360,6 +370,7 @@ class NotificationCenter {
             "security_alert": "🚨", "system_notice": "📢",
             // v4.16.12
             "new_follower": "👤", "social_repost": "🔄",
+            "follow_request": "👤", "connect_request": "🤝",
             "social_like": "❤️", "social_comment": "💬",
             "comment_mention": "🗨️", "social_reply": "↩️",
             "loan_payment": "💳", "loan_payment_request": "📋",
@@ -432,8 +443,9 @@ class NotificationCenter {
         if (typeof url !== 'string') return null;
         const u = url.trim();
         if (!u) return null;
-        // Reject control chars / whitespace (defeats obfuscated schemes)
-        if (/[\u0000-\u001f\s]/.test(u)) return null;
+        // Reject control chars / whitespace (defeats obfuscated schemes), and backslashes:
+        // browsers read "/\host" as "//host"
+        if (/[\u0000-\u001f\s\\]/.test(u)) return null;
         // Reject protocol-relative //host and backslash tricks
         if (u.startsWith('//') || u.startsWith('\\')) return null;
         // Reject anything carrying an explicit scheme (http:, javascript:, data:, mailto:, ...)
@@ -520,6 +532,8 @@ class NotificationCenter {
         // notifications, and any future type) — honor the backend-provided action_url,
         // sanitized to internal same-site routes only. Falls back to null if absent/unsafe.
         if (data && data.action_url) return this.safeUrl(data.action_url);
+        // follow_request and connect_request send "url" instead
+        if (data && data.url) return this.safeUrl(data.url);
 
         return null;
     }
@@ -750,6 +764,202 @@ class NotificationCenter {
             if (!(await this.loadNotificationsFromAPI(true, this.groupPageSize))) return false;
         }
         return true;
+    }
+
+    // ===== INLINE ACTIONS (#268) =====
+
+    // The buttons for one notification: [{ action, label, primary }]
+    getInlineActions(notification) {
+        const type = notification.originalType || notification.type || "";
+        const data = notification.data || {};
+        const state = this._actionState.get(String(notification.id));
+
+        if (this._getDecisionRequest(notification, "accept")) {
+            return [
+                state === "review"
+                    ? { action: "nc-view", label: "Revisar condiciones", primary: true }
+                    : { action: "nc-accept", label: "Aceptar", primary: true },
+                { action: "nc-decline", label: state === "confirm" ? "¿Rechazar? Confirmar" : "Rechazar" }
+            ];
+        }
+        if (type === "payment_due" && data.group_id) {
+            return [{ action: "nc-pay", label: "Pagar", primary: true }];
+        }
+        return this.getNavigationUrl(notification) ? [{ action: "nc-view", label: "Ver" }] : [];
+    }
+
+    // URL and body for accept/decline, or null when the type has no decision
+    _getDecisionRequest(notification, decision) {
+        const type = notification.originalType || notification.type || "";
+        const data = notification.data || {};
+
+        if (type === "group_invitation") {
+            const token = data.invitation_token || data.token;
+            return token ? { url: "/api/invitations/token/" + encodeURIComponent(token) + "/" + decision, body: {} } : null;
+        }
+        const kinds = { "follow_request": ["follow", data.requester_id], "connect_request": ["connect", data.visitor_id] };
+        const kind = kinds[type];
+        if (!kind || !kind[1]) return null;
+        return {
+            url: "/api/connect/requests/decide",
+            body: { kind: kind[0], user_id: kind[1], action: decision }
+        };
+    }
+
+    // A reminder carries the token of its invitation, so one answer settles both
+    _resultKey(notification) {
+        const type = notification.originalType || notification.type || "";
+        const data = notification.data || {};
+        const token = type === "group_invitation" && (data.invitation_token || data.token);
+        return token ? "invitation:" + token : String(notification.id);
+    }
+
+    _actionsHtml(notification) {
+        const id = String(notification.id);
+        const stored = this.actionResults[this._resultKey(notification)];
+        if (stored) {
+            const labels = {
+                accept: "✓ Aceptada", decline: "Rechazada",
+                pending: "Pendiente de aprobación", handled: "Ya resuelta"
+            };
+            return `<div class="notification-actions"><span class="nc-action-result" role="status">${this.escapeHtml(labels[stored.result] || labels.handled)}</span></div>`;
+        }
+
+        const state = this._actionState.get(id) || "";
+        const loading = state.startsWith("loading:") ? state.slice(8) : "";
+        const buttons = this.getInlineActions(notification).map(a => `
+            <button class="nc-action-btn${a.primary ? " primary" : ""}" data-action="${a.action}" ${loading ? "disabled" : ""}>
+                ${loading === a.action ? '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> ' : ""}${this.escapeHtml(a.label)}
+            </button>`).join("");
+        return buttons ? `<div class="notification-actions">${buttons}</div>` : "";
+    }
+
+    runInlineAction(notificationId, action) {
+        const notification = this.notifications.find(n => String(n.id) === String(notificationId));
+        if (!notification) return;
+        const id = String(notification.id);
+        const state = this._actionState.get(id) || "";
+        if (state.startsWith("loading:") || this.actionResults[this._resultKey(notification)]) return;
+
+        if (action === "nc-accept") return this._decide(notification, "accept");
+        if (action === "nc-pay") return this._openPayment(notification);
+        if (action === "nc-view") {
+            this.markAsRead(id);
+            window.location.href = this.getNavigationUrl(notification);
+            return;
+        }
+        if (action !== "nc-decline") return;
+
+        // A declined invitation cannot be taken back, so it needs a second tap,
+        // like the confirm dialog in invitaciones.html. Requests do not ask there either.
+        if (notification.originalType === "group_invitation" && state !== "confirm") {
+            this._actionState.set(id, "confirm");
+            this.renderNotifications();
+            setTimeout(() => {
+                if (this._actionState.get(id) !== "confirm") return;
+                if (state) this._actionState.set(id, state); else this._actionState.delete(id);
+                this.renderNotifications();
+            }, 5000);
+            return;
+        }
+        return this._decide(notification, "decline");
+    }
+
+    // The user id in the current token, or "" when there is none
+    _tokenAccount() {
+        try {
+            const token = localStorage.getItem("auth_token") || localStorage.getItem("authToken");
+            const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+            return String(payload.user_id || payload.userId || payload.sub || "");
+        } catch (e) {
+            return "";
+        }
+    }
+
+    // Optimistic: read and "loading" at once, rolled back when the request fails
+    async _decide(notification, decision) {
+        // Another tab logged in with a different account: that account must not
+        // answer the invitations that are still on this screen
+        if (this._listAccount !== null && this._listAccount !== this._tokenAccount()) {
+            window.location.reload();
+            return;
+        }
+
+        const id = String(notification.id);
+        const request = this._getDecisionRequest(notification, decision);
+        const wasUnread = !notification.read;
+        const before = this._actionState.get(id) === "review" ? "review" : null;
+
+        this._actionState.set(id, "loading:nc-" + decision);
+        this._setRead([id], true);
+
+        const answer = await this._sendDecision(request);
+        this._actionState.delete(id);
+
+        if (answer.result) {
+            this.actionResults[this._resultKey(notification)] = { result: answer.result === "ok" ? decision : answer.result, t: Date.now() };
+            this.writeStoredObject(this.actionsKey, this.actionResults, 200);
+            this._setRead([id], true);
+            if (wasUnread) this._postRead([id]);
+            if (answer.message) this.showToast({ type: "success", message: answer.message });
+            return;
+        }
+
+        if (answer.review || before) this._actionState.set(id, "review");
+        if (wasUnread) this._setRead([id], false); else this.renderNotifications();
+        this.showToast({ type: answer.review ? "warning" : "error", message: answer.message });
+    }
+
+    // Returns { result: "ok" | "pending" | "handled", message } or { review, message }
+    async _sendDecision(request) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), this.actionTimeoutMs);
+        let response = null;
+        let json = null;
+        try {
+            response = await fetch(this.apiBase + request.url, {
+                method: "POST",
+                headers: Object.assign({}, this.getAuthHeaders(), { "Content-Type": "application/json" }),
+                body: JSON.stringify(request.body),
+                signal: controller.signal
+            });
+            json = await response.json().catch(() => null);
+        } catch (e) {
+            return { message: "Sin conexión. Intenta de nuevo." };
+        } finally {
+            clearTimeout(timer);
+        }
+
+        const data = (json && json.data) || {};
+        const error = data.error || (json && json.error) || {};
+        const codes = [json && json.code, data.code, error.code, error.details && error.details.code];
+
+        if (response.ok && !(json && json.success === false)) {
+            // Some groups need the coordinator's approval, so this is not "joined" yet
+            const pending = data.pending_approval === true || data.claim_requested === true;
+            return { result: pending ? "pending" : "ok", message: pending ? data.message || "Tu coordinador/a tiene que aprobarte" : "" };
+        }
+        // Already decided somewhere else: done, not an error
+        if (response.status === 404 && codes.includes("REQUEST_NOT_FOUND")) return { result: "handled" };
+        // Groups with money ask to accept their terms (and the age, once) first. That
+        // consent belongs to invitaciones.html, so it is never sent from here.
+        if (codes.includes("ENTRY_NOTICE_REQUIRED") || codes.includes("AGE_REQUIRED")) {
+            return { review: true, message: "Antes de entrar, revisa las condiciones del grupo." };
+        }
+        return { message: (typeof error.message === "string" && error.message) || "No se pudo completar. Intenta de nuevo." };
+    }
+
+    // Only opens the payment modal of the group; the user registers the payment there
+    _openPayment(notification) {
+        const groupId = String(notification.data.group_id);
+        this.markAsRead(notification.id);
+        if (typeof window.openPaymentModal === "function") {
+            const panel = document.getElementById("notificationPanel");
+            if (panel && panel.classList.contains("active")) this.toggle();
+            window.openPaymentModal(groupId);
+            return;
+        }
+        window.location.href = "/groups-advanced-system.html?pay=" + encodeURIComponent(groupId);
     }
 
     startPolling() {
@@ -990,6 +1200,7 @@ class NotificationCenter {
                 </div>
                 ${!notification.read ? `<button class="notification-mark-read" data-action="nc-read" title="Marcar leido" aria-label="Marcar leido">✓</button>` : ""}
                 <button class="notification-delete" data-action="nc-delete" title="Eliminar" aria-label="Eliminar">×</button>
+                ${this._actionsHtml(notification)}
             </div>
         `;
     }
@@ -1032,6 +1243,7 @@ class NotificationCenter {
                     </div>
                     ${entry.members.some(n => !n.read) ? `<button class="notification-mark-read" data-action="nc-group-read" title="Marcar todas leídas" aria-label="Marcar todas leídas">✓</button>` : ""}
                     <div class="notification-actions">
+                        ${newest.originalType === "payment_due" ? `<button class="nc-action-btn primary" data-action="nc-pay">Pagar</button>` : ""}
                         <button class="nc-action-btn" data-action="nc-group-toggle" aria-expanded="${meta ? "true" : "false"}">${meta ? "Ocultar" : "Ver las " + total}</button>
                     </div>
                 </div>
@@ -1055,6 +1267,10 @@ class NotificationCenter {
             case "nc-delete": this.deleteNotification(id); return;
             case "nc-group-read": this.markGroupAsRead(id); return;
             case "nc-group-more": this.showMoreInGroup(group.dataset.group, id); return;
+            case "nc-accept":
+            case "nc-decline":
+            case "nc-pay":
+            case "nc-view": this.runInlineAction(id, button.dataset.action); return;
         }
         if (item.classList.contains("notification-group")) {
             this.toggleGroup(group.dataset.group);
