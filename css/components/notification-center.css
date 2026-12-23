@@ -1355,3 +1355,270 @@
     justify-content: center;
     gap: 6px;
 }
+
+/* ============================================
+   GROUPED NOTIFICATIONS (#268)
+   ============================================ */
+.notification-content {
+    min-width: 0; /* long names and links wrap instead of widening the row */
+    overflow-wrap: anywhere;
+}
+
+.notification-item {
+    flex-wrap: wrap; /* .notification-actions takes a row of its own */
+    row-gap: 0;
+}
+
+.notification-actions {
+    display: flex;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ds-space-2, 8px);
+    margin-top: var(--ds-space-2, 8px);
+    padding-left: 52px; /* below the text: icon 40px + gap 12px */
+}
+
+.nc-action-btn {
+    min-height: 32px;
+    padding: 6px 14px;
+    border: 1px solid var(--ds-cyan-border, rgba(0, 212, 255, 0.2));
+    border-radius: var(--ds-radius-sm, 6px);
+    background: transparent;
+    color: var(--ds-text-secondary, #e2e8f0);
+    font-family: inherit;
+    font-size: var(--ds-text-sm, 0.8125rem);
+    font-weight: var(--ds-weight-semi, 600);
+    line-height: 1.2;
+    cursor: pointer;
+    transition: background var(--ds-transition-fast, 0.15s), border-color var(--ds-transition-fast, 0.15s);
+}
+
+.nc-action-btn:hover:not(:disabled) {
+    background: var(--ds-cyan-muted, rgba(0, 212, 255, 0.15));
+    border-color: var(--ds-cyan, #00d4ff);
+}
+
+.nc-action-btn:focus-visible,
+.notification-mark-read:focus-visible,
+.notification-delete:focus-visible,
+.nc-load-more-btn:focus-visible {
+    outline: 2px solid var(--ds-cyan, #00d4ff);
+    outline-offset: 2px;
+    opacity: 1;
+}
+
+/* A second layer behind the card shows that there is more than one */
+.notification-group {
+    box-shadow: 0 5px 0 -1px rgba(30, 41, 59, 0.9), 0 6px 0 -1px rgba(148, 163, 184, 0.2);
+}
+
+.notification-group-members {
+    margin: 0 0 var(--ds-space-3, 12px);
+    padding-left: var(--ds-space-3, 12px);
+    border-left: 2px solid var(--ds-border-accent, rgba(0, 212, 255, 0.2));
+}
+
+@media (max-width: 768px) {
+    .nc-action-btn {
+        min-height: 40px;
+    }
+
+    .notification-actions {
+        padding-left: 42px; /* icon 30-34px + gap 8-12px */
+    }
+
+    .notification-group-members {
+        padding-left: var(--ds-space-2, 8px);
+    }
+}
+
+/* ============================================
+   INLINE ACTIONS (#268)
+   ============================================ */
+.nc-action-btn.primary {
+    background: var(--ds-cyan, #00d4ff);
+    border-color: var(--ds-cyan, #00d4ff);
+    color: var(--ds-text-inverse, #0a0e27);
+}
+
+.nc-action-btn.primary:hover:not(:disabled) {
+    background: var(--ds-cyan-hover, #00b8e6);
+}
+
+.nc-action-btn:disabled {
+    opacity: 0.6;
+    cursor: progress;
+}
+
+.nc-action-result {
+    color: var(--ds-text-muted, #94a3b8);
+    font-size: var(--ds-text-sm, 0.8125rem);
+    font-weight: var(--ds-weight-semi, 600);
+}
+
+/* ============================================
+   FULL HISTORY - notificaciones.html (#268)
+   ============================================ */
+.notification-footer a:focus-visible,
+.notification-tab:focus-visible {
+    outline: 2px solid var(--ds-cyan, #00d4ff);
+    outline-offset: 2px;
+}
+
+.nc-page {
+    --nc-header-height: var(--lt-header-height, 56px);
+    max-width: 720px;
+    margin: 0 auto;
+    padding: calc(var(--nc-header-height) + var(--ds-space-4)) var(--ds-space-4) 96px;
+}
+
+@media (max-width: 768px) {
+    .nc-page {
+        --nc-header-height: 50px; /* css/header.css: fixed height on phones */
+    }
+}
+
+.nc-page-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ds-space-2);
+    margin-bottom: var(--ds-space-3);
+}
+
+.nc-page-header h1 {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: var(--ds-space-2);
+    margin: 0;
+    font-size: var(--ds-text-2xl);
+    font-weight: var(--ds-weight-bold);
+}
+
+.nc-page-toolbar {
+    position: sticky;
+    top: var(--nc-header-height);
+    z-index: var(--ds-z-sticky);
+    margin: 0 calc(-1 * var(--ds-space-4)) var(--ds-space-3);
+    padding: var(--ds-space-2) var(--ds-space-4) 0;
+    background: var(--ds-bg-base);
+}
+
+.nc-search {
+    position: relative;
+}
+
+.nc-search i {
+    position: absolute;
+    top: 50%;
+    left: var(--ds-space-3);
+    transform: translateY(-50%);
+    color: var(--ds-text-faint);
+    pointer-events: none;
+}
+
+.nc-search input {
+    width: 100%;
+    min-height: 44px;
+    padding: var(--ds-space-2) var(--ds-space-3) var(--ds-space-2) 36px;
+    border: 1px solid var(--ds-border-hover);
+    border-radius: var(--ds-radius-md);
+    background: var(--ds-bg-input);
+    color: var(--ds-text-primary);
+    font-family: inherit;
+    font-size: 16px; /* below 16px iOS Safari zooms in on focus */
+}
+
+.nc-search input:focus-visible {
+    outline: 2px solid var(--ds-cyan);
+    outline-offset: 0;
+    background: var(--ds-bg-input-focus);
+}
+
+.nc-page-toolbar .notification-tabs {
+    padding: var(--ds-space-3) 0;
+}
+
+.nc-page-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--ds-space-2);
+    min-height: 48px;
+    overflow-anchor: none; /* or the browser keeps the footer in view and skips the new items */
+    padding: var(--ds-space-3) 0;
+    color: var(--ds-text-muted);
+    font-size: var(--ds-text-sm);
+    text-align: center;
+}
+
+.nc-skeleton {
+    height: 92px;
+    margin-bottom: var(--ds-space-3);
+    border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius-lg);
+    background: linear-gradient(90deg, var(--ds-bg-surface) 25%, var(--ds-bg-surface-hover) 50%, var(--ds-bg-surface) 75%);
+    background-size: 200% 100%;
+    animation: nc-skeleton 1.4s linear infinite;
+}
+
+@keyframes nc-skeleton {
+    to { background-position: -200% 0; }
+}
+
+@media (max-width: 480px) {
+    .nc-page {
+        padding-left: var(--ds-space-3);
+        padding-right: var(--ds-space-3);
+    }
+
+    .nc-page-toolbar {
+        margin-left: calc(-1 * var(--ds-space-3));
+        margin-right: calc(-1 * var(--ds-space-3));
+        padding-left: var(--ds-space-3);
+        padding-right: var(--ds-space-3);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nc-skeleton {
+        animation: none;
+    }
+}
+
+/* ============================================
+   UNREAD COUNT - panel and page header (#268)
+   ============================================ */
+.nc-unread-count {
+    flex-shrink: 0;
+    margin-right: var(--ds-space-1, 4px);
+    display: none; /* updateBadge() shows it when there is something unread */
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: var(--ds-radius-pill, 9999px);
+    background: var(--ds-red, #ef4444);
+    color: #fff;
+    font-size: var(--ds-text-xs, 0.75rem);
+    font-weight: var(--ds-weight-bold, 700);
+}
+
+/* Small phones: title, count and three 44px buttons share one row */
+@media (max-width: 375px) {
+    .notification-header h3 {
+        gap: 4px;
+    }
+
+    .notification-header h3 i {
+        display: none;
+    }
+
+    .notification-header-actions {
+        gap: 2px;
+    }
+}
