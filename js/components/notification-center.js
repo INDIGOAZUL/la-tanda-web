@@ -22,8 +22,12 @@ class NotificationCenter {
         this.timeRefreshInterval = null;
         this._apiLoaded = false;
 
+        // #268: full history in notificaciones.html, which loads 20 at a time
+        this.historyPage = document.getElementById("ncPageList");
+        this.pageSize = this.historyPage ? 20 : 50;
+        this.online = null; // null until the first load has finished
+
         // #268: grouping
-        this.pageSize = 50;
         this.groupWindowMs = 24 * 60 * 60 * 1000;
         this.groupPageSize = 20;
         this.groupMetaKey = "notification_groups_" + this.userId; // storageKey keeps its shape
@@ -86,7 +90,7 @@ class NotificationCenter {
         // v4.16.12: Refresh time labels every 60s (M6)
         this.timeRefreshInterval = setInterval(() => {
             const panel = document.getElementById("notificationPanel");
-            if (panel && panel.classList.contains("active")) {
+            if (this.historyPage || (panel && panel.classList.contains("active"))) {
                 document.querySelectorAll(".notification-item").forEach(item => {
                     const id = item.dataset.id;
                     const n = this.notifications.find(x => String(x.id) === String(id));
@@ -180,16 +184,16 @@ class NotificationCenter {
                 }
                 this.saveToLocalStorage();
                 this.updateUnreadCount();
-                this.renderNotifications();
                 this._updateSyncStatus(true);
+                this.renderNotifications();
                 return true;
             } else {
                 throw new Error("Invalid API response");
             }
         } catch (error) {
-            // The stored copy has at most 100 entries: only use it when nothing is loaded
-            if (!this._apiLoaded) this.loadFromLocalStorage();
             this._updateSyncStatus(false);
+            // The stored copy has at most 100 entries: only use it when nothing is loaded
+            if (this._apiLoaded) this.renderNotifications(); else this.loadFromLocalStorage();
             return false;
         }
     }
@@ -970,7 +974,7 @@ class NotificationCenter {
         setTimeout(() => {
             try {
                 const unread = (this.notifications || []).filter(n => !n.read);
-                if (unread.length > 0 && this._apiLoaded && !sessionStorage.getItem('_nc_toast_shown')) {
+                if (unread.length > 0 && this._apiLoaded && !this.historyPage && !sessionStorage.getItem('_nc_toast_shown')) {
                     const latest = unread[0];
                     const icon = this.getIconForType(latest.type || latest.originalType);
                     const isUrgent = this.isUrgentType(latest.type || latest.originalType);
@@ -1011,24 +1015,32 @@ class NotificationCenter {
                 </div>
                 <button class="mark-all-read-btn"><i class="fas fa-check-double"></i> Marcar todo leido</button>
             </div>
-            <div class="notification-tabs">
-                <button class="notification-tab active" data-filter="all">Todo <span class="tab-count" id="ncTabAll"></span></button>
-                <button class="notification-tab" data-filter="transactions">Pagos <span class="tab-count" id="ncTabTransactions"></span></button>
-                <button class="notification-tab" data-filter="tandas">Tandas <span class="tab-count" id="ncTabTandas"></span></button>
-                <button class="notification-tab" data-filter="social">Social <span class="tab-count" id="ncTabSocial"></span></button>
-                <button class="notification-tab" data-filter="store">Tienda <span class="tab-count" id="ncTabStore"></span></button>
-                <button class="notification-tab" data-filter="moderation">Moderación <span class="tab-count" id="ncTabModeration"></span></button>
-                <button class="notification-tab" data-filter="system">Sistema <span class="tab-count" id="ncTabSystem"></span></button>
-            </div>
+            <div class="notification-tabs">${this.getFilterTabsHtml("all")}</div>
             <div class="notification-list" id="notificationList">
                 <div class="notification-loading"><i class="fas fa-spinner fa-spin"></i> Cargando...</div>
             </div>
             <div class="notification-footer">
                 <button class="nc-load-more-btn" id="ncLoadMoreBtn" style="display:none">Cargar anteriores</button>
+                ${this.historyPage ? "" : '<a href="/notificaciones.html">Ver todo el historial</a>'}
                 <span class="notification-sync-status"><i class="fas fa-check-circle" style="color:#10b981"></i> Sincronizado</span>
             </div>
         `;
         document.body.appendChild(panel);
+    }
+
+    getFilters() {
+        return [
+            { id: "all", label: "Todo" }, { id: "transactions", label: "Pagos" },
+            { id: "tandas", label: "Tandas" }, { id: "social", label: "Social" },
+            { id: "store", label: "Tienda" }, { id: "moderation", label: "Moderación" },
+            { id: "system", label: "Sistema" }
+        ];
+    }
+
+    // The same tabs for the panel and notificaciones.html
+    getFilterTabsHtml(active) {
+        return this.getFilters().map(f => `
+                <button class="notification-tab${f.id === active ? " active" : ""}" data-filter="${f.id}">${f.label} <span class="tab-count" data-nc-count="${f.id}"></span></button>`).join("");
     }
 
     createToastContainer() {
@@ -1076,11 +1088,12 @@ class NotificationCenter {
     }
 
     attachEventListeners() {
-        document.querySelectorAll(".notification-tab").forEach(tab => {
+        const tabs = document.querySelectorAll("#notificationPanel .notification-tab");
+        tabs.forEach(tab => {
             tab.addEventListener("click", (e) => {
                 const btn = e.target.closest(".notification-tab");
                 if (!btn) return;
-                document.querySelectorAll(".notification-tab").forEach(t => t.classList.remove("active"));
+                tabs.forEach(t => t.classList.remove("active"));
                 btn.classList.add("active");
                 this.currentFilter = btn.dataset.filter;
                 this.renderNotifications();
@@ -1128,8 +1141,13 @@ class NotificationCenter {
 
     renderNotifications() {
         const list = document.getElementById("notificationList");
-        if (!list) return;
+        const panel = document.getElementById("notificationPanel");
+        // The history page shows the same list, so a closed panel would only cost time there
+        if (list && (!this.historyPage || panel.classList.contains("active"))) this._renderPanel(list);
+        document.dispatchEvent(new CustomEvent("notificationsUpdated")); // notificaciones.html
+    }
 
+    _renderPanel(list) {
         const filtered = this.currentFilter === "all"
             ? this.notifications
             : this.notifications.filter(n => n.type === this.currentFilter);
@@ -1333,16 +1351,16 @@ class NotificationCenter {
         const counts = { all: unread.length, transactions: 0, tandas: 0, social: 0, store: 0, moderation: 0, system: 0 };
         unread.forEach(n => { if (counts[n.type] !== undefined) counts[n.type]++; });
         ['all', 'transactions', 'tandas', 'social', 'store', 'moderation', 'system'].forEach(k => {
-            const el = document.getElementById('ncTab' + k.charAt(0).toUpperCase() + k.slice(1));
-            if (el) {
+            document.querySelectorAll('[data-nc-count="' + k + '"]').forEach(el => {
                 el.textContent = counts[k] > 0 ? counts[k] : '';
                 el.style.display = counts[k] > 0 ? 'inline' : 'none';
-            }
+            });
         });
     }
 
     // v4.16.12: Sync status accuracy (M7)
     _updateSyncStatus(online) {
+        this.online = online;
         const el = document.querySelector('.notification-sync-status');
         if (el) {
             if (online) {
@@ -1367,6 +1385,7 @@ class NotificationCenter {
         const panel = document.getElementById("notificationPanel");
         if (panel && !panel.classList.contains("active")) {
             panel.classList.add("active");
+            if (this.historyPage) this.renderNotifications();
             this.loadNotificationsFromAPI();
             this._showBackdrop();
         }
@@ -1399,6 +1418,7 @@ class NotificationCenter {
             const isOpening = !panel.classList.contains("active");
             panel.classList.toggle("active");
             if (isOpening) {
+                if (this.historyPage) this.renderNotifications();
                 this.loadNotificationsFromAPI();
                 this._showBackdrop();
             } else {
