@@ -22,6 +22,16 @@ class NotificationCenter {
         this.timeRefreshInterval = null;
         this._apiLoaded = false;
 
+        // #268: grouping
+        this.pageSize = 50;
+        this.groupWindowMs = 24 * 60 * 60 * 1000;
+        this.groupPageSize = 20;
+        this.groupMetaKey = "notification_groups_" + this.userId; // storageKey keeps its shape
+        this.groupMeta = this.readStoredObject(this.groupMetaKey); // group id -> { shown, t }
+        this._groupLoading = new Set();
+        this._appendSkew = 0;
+        this._appendPromise = null;
+
         // #87: push permission banner timing
         this.pushActiveSecondsRequired = 30;
         this.pushIdleMs = 5000; // an interaction keeps the user "active" this long
@@ -99,10 +109,20 @@ class NotificationCenter {
         return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
-    async loadNotificationsFromAPI(append) {
+    // Two appends at once would ask for the same offset, so they share one request
+    loadNotificationsFromAPI(append, limit = this.pageSize) {
+        if (!append) return this._fetchNotifications(false, limit);
+        if (!this._appendPromise) {
+            this._appendPromise = this._fetchNotifications(true, limit)
+                .finally(() => { this._appendPromise = null; });
+        }
+        return this._appendPromise;
+    }
+
+    async _fetchNotifications(append, limit) {
         try {
-            const offset = append ? this.notifications.length : 0;
-            const response = await fetch(this.apiBase + "/api/notifications?limit=50&offset=" + offset, {
+            const offset = append ? this.notifications.length + this._appendSkew : 0;
+            const response = await fetch(this.apiBase + "/api/notifications?limit=" + limit + "&offset=" + offset, {
                 method: "GET",
                 headers: Object.assign({}, this.getAuthHeaders(), { "Content-Type": "application/json" })
             });
@@ -130,10 +150,17 @@ class NotificationCenter {
                     const existingIds = new Set(this.notifications.map(n => n.id));
                     const newItems = mapped.filter(n => !existingIds.has(n.id));
                     this.notifications = this.notifications.concat(newItems);
-                    this.loadedAll = newItems.length < 50;
+                    // Items that arrived since the last load shift the pages. Without
+                    // the skew, a page of duplicates would be requested forever.
+                    this._appendSkew += mapped.length - newItems.length;
+                    this.loadedAll = mapped.length < limit;
                 } else {
-                    this.notifications = mapped;
-                    this.loadedAll = mapped.length < 50;
+                    // Keep the older pages that are already loaded, so polling does not
+                    // cut a long list or an expanded group back to the first page
+                    const older = this._apiLoaded && mapped.length >= limit ? this._olderThanPage(mapped) : [];
+                    this.notifications = mapped.concat(older);
+                    if (older.length === 0) this.loadedAll = mapped.length < limit;
+                    this._appendSkew = 0;
                     this._apiLoaded = true;
                 }
 
@@ -151,10 +178,20 @@ class NotificationCenter {
                 throw new Error("Invalid API response");
             }
         } catch (error) {
-            this.loadFromLocalStorage();
+            // The stored copy has at most 100 entries: only use it when nothing is loaded
+            if (!this._apiLoaded) this.loadFromLocalStorage();
             this._updateSyncStatus(false);
             return false;
         }
+    }
+
+    // Loaded entries that come after the given first page. Empty when the page and
+    // the loaded list do not overlap, because there would be a gap in between.
+    _olderThanPage(page) {
+        const ids = new Set(page.map(n => n.id));
+        let last = -1;
+        this.notifications.forEach((n, i) => { if (ids.has(n.id)) last = i; });
+        return last === -1 ? [] : this.notifications.slice(last + 1);
     }
 
     mapNotificationType(apiType) {
@@ -502,6 +539,219 @@ class NotificationCenter {
         try { localStorage.setItem(this.storageKey, JSON.stringify(this.notifications.slice(0, 100))); } catch (e) {}
     }
 
+    readStoredObject(key) {
+        try {
+            const value = JSON.parse(localStorage.getItem(key) || "{}");
+            return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+        } catch (e) {
+            return {};
+        }
+    }
+
+    // Keeps the newest `max` entries (by t) and writes them back
+    writeStoredObject(key, value, max) {
+        Object.keys(value)
+            .sort((a, b) => (value[b].t || 0) - (value[a].t || 0))
+            .slice(max)
+            .forEach(k => delete value[k]);
+        try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
+    }
+
+    // ===== GROUPING (#268) =====
+
+    // Types where a person did something. The API sends that person's id in `data`, but
+    // the name only inside a text (`name`: which field, and the pattern). So people are
+    // told apart by id, and the name is for display only.
+    // target "self": the notification is about the user. action: [one person, several].
+    _getActorSpec(type) {
+        const specs = {
+            "group_invitation": {
+                actor: "inviter_id", target: "group_id",
+                name: ["message", /^(.+?)\s+te (?:ha invitado|invitó)\s/],
+                action: ["te invitó a {group}", "te invitaron a {group}"]
+            },
+            "new_follower": {
+                actor: "follower_id", target: "self",
+                name: ["message", /^(.+?)\s+empez[oó] a seguirte/],
+                action: ["empezó a seguirte", "empezaron a seguirte"]
+            },
+            "follow_request": {
+                actor: "requester_id", target: "self",
+                name: ["message", /^(.+?)\s+quiere seguirte/],
+                action: ["quiere seguirte", "quieren seguirte"]
+            },
+            "connect_request": {
+                actor: "visitor_id", target: "self",
+                name: ["title", /^(.+?)\s+quiere conectar con/],
+                action: ["quiere conectar con vos", "quieren conectar con vos"]
+            }
+        };
+        return specs[type] || null;
+    }
+
+    // The name, or "" when the text has another shape or the user has no name set
+    _parseActorName(notification, [field, pattern]) {
+        const match = String(notification[field] || "").trim().slice(0, 100).match(pattern);
+        const name = match ? match[1].trim() : "";
+        return name.length > 60 || /^alguien$/i.test(name) ? "" : name;
+    }
+
+    // Social types have no known actor field. A title like "Ana comentó tu publicación"
+    // still gives { name, action }; any other title returns null.
+    _parseActorTitle(title) {
+        const text = String(title || "").replace(/^[^\p{L}\p{N}@]+/u, "").trim();
+        const match = text.match(/^(\S.{0,58}?)\s+((?:ahora |ya )?(?:te |le |se |nos )?(?:\p{Ll}*ó|dio|sigue|quiere|pide|solicita)(?=\s|$).*)$/u);
+        if (!match) return null;
+        // "Te respondió Ana", "Tu grupo se completó": the first word is not a name
+        if (/^(a|el|la|los|las|un|una|te|se|le|tu|tus|nuev[oa]s?|alguien)(\s|$)/i.test(match[1])) return null;
+        return { name: match[1], action: match[2] };
+    }
+
+    // What a notification can be grouped by, or null to always show it on its own
+    _getGroupInfo(notification) {
+        const type = notification.originalType || notification.type || "";
+        const data = notification.data || {};
+        const spec = this._getActorSpec(type);
+
+        if (spec) {
+            const target = spec.target === "self" ? "self" : data[spec.target];
+            if (!target || !data[spec.actor]) return null;
+            // al grupo "Los Pinos", or: te invitó a «Los Pinos» (L. 4,200 ...)
+            const group = String(notification.message || "").slice(0, 500).match(/al grupo "(.+)"|te invitó a «(.+?)»/);
+            return {
+                key: [type, target].join("|"),
+                action: spec.action,
+                actorId: String(data[spec.actor]),
+                actorName: this._parseActorName(notification, spec.name),
+                groupName: group ? group[1] || group[2] : ""
+            };
+        }
+
+        const target = data.event_id || data.group_id;
+        const label = String(notification.title || "").split(" — ")[0];
+        if (!target || !label) return null;
+
+        const social = ["social_like", "social_comment", "social_repost", "social_reply", "comment_mention"].includes(type);
+        const parsed = social ? this._parseActorTitle(label) : null;
+        if (parsed) {
+            return {
+                key: [type, target, parsed.action].join("|"),
+                action: [parsed.action, this._pluralizeAction(parsed.action)],
+                actorId: parsed.name,
+                actorName: parsed.name
+            };
+        }
+        // Progress updates replace each other, so they collapse even when titles differ
+        const progress = ["turn_updated", "recruitment_starting", "recruitment_halfway",
+            "recruitment_almost_full", "recruitment_urgent"].includes(type);
+        return { key: [type, target, progress ? "" : label].join("|"), label: label };
+    }
+
+    // Turns a list (newest first) into entries of 1..n members. A group spans at most
+    // 24 hours, counted back from its newest member; older ones start the next group.
+    groupNotifications(list) {
+        const current = new Map();
+        const entries = [];
+        const lastLoaded = this.notifications[this.notifications.length - 1];
+        const loadedUntil = lastLoaded ? new Date(lastLoaded.time).getTime() : 0;
+
+        list.forEach(n => {
+            const info = this._getGroupInfo(n);
+            const time = new Date(n.time).getTime();
+            if (!info || !Number.isFinite(time)) {
+                entries.push({ members: [n], info: null });
+                return;
+            }
+            let entry = current.get(info.key);
+            if (!entry || entry.newest - time >= this.groupWindowMs) {
+                const index = entry ? entry.index + 1 : 0;
+                entry = { id: info.key + "#" + index, index: index, info: info, newest: time, members: [] };
+                // open: the server may have more members that are not loaded yet
+                entry.open = !this.loadedAll && loadedUntil > time - this.groupWindowMs;
+                current.set(info.key, entry);
+                entries.push(entry);
+            }
+            entry.members.push(n);
+        });
+        return entries;
+    }
+
+    _findGroup(notificationId) {
+        return this.groupNotifications(this.notifications)
+            .find(e => e.members.some(n => String(n.id) === String(notificationId)));
+    }
+
+    // "te sigue" -> "te siguen", "te invitó a X" -> "te invitaron a X"
+    _pluralizeAction(action) {
+        const words = action.split(" ");
+        const i = words.findIndex(w => !["ahora", "ya", "te", "le", "se", "nos"].includes(w));
+        if (i === -1) return action;
+        const irregular = { "dio": "dieron", "envió": "enviaron" };
+        words[i] = irregular[words[i]] || words[i].replace(/ió$/, "ieron").replace(/ó$/, "aron").replace(/([ae])$/, "$1n");
+        return words.join(" ");
+    }
+
+    getGroupTitle(entry) {
+        const total = entry.members.length + (entry.open ? "+" : "");
+        if (!entry.info.actorId) {
+            return entry.info.label + " (" + total + " notificaciones)";
+        }
+        const actors = new Map(); // id -> name, or "" when no text gives it
+        let groupName = "";
+        entry.members.forEach(n => {
+            const info = this._getGroupInfo(n);
+            if (!actors.get(info.actorId)) actors.set(info.actorId, info.actorName);
+            groupName = groupName || info.groupName;
+        });
+        const names = Array.from(actors.values()).filter(Boolean).slice(0, 2);
+        const action = entry.info.action[actors.size > 1 ? 1 : 0]
+            .replace("{group}", () => groupName || "un grupo");
+
+        if (actors.size === 1) {
+            return (names[0] || "Alguien") + " " + action + " (" + total + " notificaciones)";
+        }
+        if (!names.length) return "Varias personas " + action;
+        const others = actors.size - names.length;
+        if (!others && !entry.open) return names[0] + " y " + names[1] + " " + action;
+        const more = others ? others + (entry.open ? "+" : "") + " más" : "más personas";
+        return names.join(", ") + " y " + more + " " + action;
+    }
+
+    toggleGroup(groupId) {
+        if (this.groupMeta[groupId]) {
+            delete this.groupMeta[groupId];
+        } else {
+            this.groupMeta[groupId] = { shown: this.groupPageSize, t: Date.now() };
+        }
+        this.writeStoredObject(this.groupMetaKey, this.groupMeta, 50);
+        this.renderNotifications();
+    }
+
+    // Shows 20 more members, and fetches them first when they are not loaded yet
+    async showMoreInGroup(groupId, notificationId) {
+        const meta = this.groupMeta[groupId];
+        if (!meta || this._groupLoading.has(groupId)) return;
+        this._groupLoading.add(groupId);
+        this.renderNotifications();
+        const loaded = await this._loadGroupMembers(notificationId, meta.shown + this.groupPageSize);
+        this._groupLoading.delete(groupId);
+        meta.shown += this.groupPageSize;
+        this.writeStoredObject(this.groupMetaKey, this.groupMeta, 50);
+        this.renderNotifications();
+        if (!loaded) this.showToast({ type: "error", message: "No se pudieron cargar más notificaciones" });
+    }
+
+    // The API has no filter by type, so this loads the next pages until the group
+    // has enough members or its 24 hours are complete
+    async _loadGroupMembers(notificationId, wanted) {
+        for (let i = 0; i < 25; i++) {
+            const group = this._findGroup(notificationId);
+            if (!group || !group.open || group.members.length >= wanted) return true;
+            if (!(await this.loadNotificationsFromAPI(true, this.groupPageSize))) return false;
+        }
+        return true;
+    }
+
     startPolling() {
         if (!this.pollingEnabled) return;
         this.pollingInterval = setInterval(() => this.loadNotificationsFromAPI(), this.pollIntervalMs);
@@ -670,41 +920,28 @@ class NotificationCenter {
         const list = document.getElementById("notificationList");
         if (!list) return;
 
-        let filtered = this.currentFilter === "all"
+        const filtered = this.currentFilter === "all"
             ? this.notifications
             : this.notifications.filter(n => n.type === this.currentFilter);
 
-        // v4.16.12: Group similar consecutive notifications
-        const grouped = [];
-        let i = 0;
-        while (i < filtered.length) {
-            const n = filtered[i];
-            const type = n.originalType || n.type || '';
-            if (['turn_updated', 'recruitment_starting', 'recruitment_halfway', 'recruitment_almost_full', 'recruitment_urgent'].includes(type)) {
-                let count = 1;
-                const groupId = (n.data || {}).group_id;
-                while (i + count < filtered.length) {
-                    const next = filtered[i + count];
-                    const nextType = next.originalType || next.type || '';
-                    const nextGroup = (next.data || {}).group_id;
-                    if (nextType === type && nextGroup === groupId) { count++; } else { break; }
-                }
-                if (count > 2) {
-                    const gn = Object.assign({}, n);
-                    gn._groupedCount = count;
-                    gn.title = (n.title || '').split(' — ')[0] + ' (' + count + ' notificaciones)';
-                    grouped.push(gn);
-                    i += count;
-                    continue;
-                }
-            }
-            grouped.push(n);
-            i++;
+        // Show/hide Load More button
+        const loadMoreBtn = document.getElementById("ncLoadMoreBtn");
+        if (loadMoreBtn) {
+            loadMoreBtn.style.display = this.loadedAll ? 'none' : 'block';
         }
-        filtered = grouped;
 
-        if (filtered.length === 0) {
-            list.innerHTML = `
+        this.renderList(list, filtered);
+    }
+
+    // Renders notifications into any container: the panel or notificaciones.html
+    renderList(container, notifications, emptyHtml) {
+        if (!container._ncBound) {
+            container._ncBound = true;
+            container.addEventListener("click", (e) => this._onListClick(e));
+        }
+
+        if (notifications.length === 0) {
+            container.innerHTML = emptyHtml || `
                 <div class="notification-empty">
                     <div class="notification-empty-icon">🔔</div>
                     <p class="notification-empty-text">No hay notificaciones</p>
@@ -714,61 +951,119 @@ class NotificationCenter {
             return;
         }
 
-        list.innerHTML = filtered.map(notification => {
-            const navUrl = this.getNavigationUrl(notification);
-            const classes = [
-                "notification-item",
-                !notification.read ? "unread" : "",
-                navUrl ? "clickable" : "",
-                notification.urgent ? "urgent" : "",
-                "type-" + notification.type
-            ].filter(Boolean).join(" ");
-            
-            return `
-                <div class="${classes}" data-id="${this.escapeHtml(String(notification.id))}" data-nav="${this.escapeHtml(navUrl || '')}" data-type="${this.escapeHtml(notification.type)}">
-                    <div class="notification-icon">${this.escapeHtml(notification.icon)}</div>
-                    <div class="notification-content">
-                        <h4 class="notification-title">${this.escapeHtml(notification.title)}</h4>
-                        <p class="notification-message">${this.escapeHtml(notification.message)}</p>
-                        ${(function(ctx){ return ctx ? '<span class="notification-context">' + ctx + '</span>' : '';})(this.escapeHtml(this.getContextLine(notification)))}
-                        <span class="notification-time">${this.getTimeAgo(notification.time)}</span>
-                    </div>
-                    ${!notification.read ? `<button class="notification-mark-read" data-id="${this.escapeHtml(String(notification.id))}" title="Marcar leido">✓</button>` : ""}
-                    <button class="notification-delete" data-id="${this.escapeHtml(String(notification.id))}" title="Eliminar">×</button>
-                </div>
-            `;
-        }).join("");
+        // Rendering replaces the elements, so the keyboard focus is set again
+        const focused = container.contains(document.activeElement) ? document.activeElement : null;
+        const focusKey = focused && focused.dataset.action
+            ? [focused.dataset.action, (focused.closest("[data-id]") || focused).dataset.id].join("|") : null;
 
-        // Show/hide Load More button
-        const loadMoreBtn = document.getElementById("ncLoadMoreBtn");
-        if (loadMoreBtn) {
-            loadMoreBtn.style.display = this.loadedAll ? 'none' : 'block';
+        container.innerHTML = this.groupNotifications(notifications)
+            .map(entry => entry.members.length > 1 ? this._groupHtml(entry) : this._itemHtml(entry.members[0]))
+            .join("");
+
+        if (focusKey) {
+            const target = Array.from(container.querySelectorAll("[data-action]"))
+                .find(el => [el.dataset.action, (el.closest("[data-id]") || el).dataset.id].join("|") === focusKey);
+            if (target) target.focus({ preventScroll: true });
+        }
+    }
+
+    _itemHtml(notification) {
+        const navUrl = this.getNavigationUrl(notification);
+        const id = this.escapeHtml(String(notification.id));
+        const context = this.escapeHtml(this.getContextLine(notification));
+        const classes = [
+            "notification-item",
+            !notification.read ? "unread" : "",
+            navUrl ? "clickable" : "",
+            notification.urgent ? "urgent" : "",
+            "type-" + notification.type
+        ].filter(Boolean).join(" ");
+
+        return `
+            <div class="${this.escapeHtml(classes)}" data-id="${id}" data-nav="${this.escapeHtml(navUrl || '')}" data-type="${this.escapeHtml(notification.type)}">
+                <div class="notification-icon">${this.escapeHtml(notification.icon)}</div>
+                <div class="notification-content">
+                    <h4 class="notification-title">${this.escapeHtml(notification.title)}</h4>
+                    <p class="notification-message">${this.escapeHtml(notification.message)}</p>
+                    ${context ? `<span class="notification-context">${context}</span>` : ""}
+                    <span class="notification-time">${this.getTimeAgo(notification.time)}</span>
+                </div>
+                ${!notification.read ? `<button class="notification-mark-read" data-action="nc-read" title="Marcar leido" aria-label="Marcar leido">✓</button>` : ""}
+                <button class="notification-delete" data-action="nc-delete" title="Eliminar" aria-label="Eliminar">×</button>
+            </div>
+        `;
+    }
+
+    _groupHtml(entry) {
+        const newest = entry.members[0];
+        const meta = this.groupMeta[entry.id];
+        const total = entry.members.length + (entry.open ? "+" : "");
+        const context = this.escapeHtml(this.getContextLine(newest));
+        const classes = [
+            "notification-item notification-group",
+            entry.members.some(n => !n.read) ? "unread" : "",
+            entry.members.some(n => !n.read && n.urgent) ? "urgent" : "",
+            "type-" + newest.type
+        ].filter(Boolean).join(" ");
+
+        let members = "";
+        if (meta) {
+            const hidden = entry.members.length - meta.shown;
+            const loading = this._groupLoading.has(entry.id);
+            members = `
+                <div class="notification-group-members">
+                    ${entry.members.slice(0, meta.shown).map(n => this._itemHtml(n)).join("")}
+                    ${hidden > 0 || entry.open ? `
+                        <button class="nc-load-more-btn" data-action="nc-group-more" ${loading ? "disabled" : ""}>
+                            ${loading ? "Cargando..." : "Ver " + (entry.open ? this.groupPageSize : Math.min(this.groupPageSize, hidden)) + " más" + (entry.open ? "" : " (quedan " + hidden + ")")}
+                        </button>` : ""}
+                </div>`;
         }
 
-        list.querySelectorAll(".notification-mark-read").forEach(btn => {
-            btn.addEventListener("click", (e) => {
-                e.stopPropagation();
-                this.markAsRead(btn.dataset.id);
-            });
-        });
+        return `
+            <div class="notification-group-wrap" data-group="${this.escapeHtml(entry.id)}" data-id="${this.escapeHtml(String(newest.id))}">
+                <div class="${this.escapeHtml(classes)}" data-id="${this.escapeHtml(String(newest.id))}" data-type="${this.escapeHtml(newest.type)}">
+                    <div class="notification-icon">${this.escapeHtml(newest.icon)}</div>
+                    <div class="notification-content">
+                        <h4 class="notification-title">${this.escapeHtml(this.getGroupTitle(entry))}</h4>
+                        ${entry.info.actorId ? "" : `<p class="notification-message">${this.escapeHtml(newest.message)}</p>`}
+                        ${context ? `<span class="notification-context">${context}</span>` : ""}
+                        <span class="notification-time">${this.getTimeAgo(newest.time)}</span>
+                    </div>
+                    ${entry.members.some(n => !n.read) ? `<button class="notification-mark-read" data-action="nc-group-read" title="Marcar todas leídas" aria-label="Marcar todas leídas">✓</button>` : ""}
+                    <div class="notification-actions">
+                        <button class="nc-action-btn" data-action="nc-group-toggle" aria-expanded="${meta ? "true" : "false"}">${meta ? "Ocultar" : "Ver las " + total}</button>
+                    </div>
+                </div>
+                ${members}
+            </div>
+        `;
+    }
 
-        list.querySelectorAll(".notification-delete").forEach(btn => {
-            btn.addEventListener("click", (e) => {
-                e.stopPropagation();
-                this.deleteNotification(btn.dataset.id);
-            });
-        });
+    // One listener per list. Stops here, so page-level data-action handlers
+    // (home-dashboard, groups-system) never see these clicks.
+    _onListClick(e) {
+        const item = e.target.closest("[data-id]");
+        if (!item) return;
+        e.stopPropagation();
+        const id = item.dataset.id;
+        const button = e.target.closest("[data-action]");
+        const group = e.target.closest("[data-group]");
 
-        list.querySelectorAll(".notification-item").forEach(item => {
-            item.addEventListener("click", () => {
-                const notifId = item.dataset.id;
-                const navUrl = item.dataset.nav;
-                this.markAsRead(notifId);
-                if (navUrl && navUrl !== "null" && navUrl !== "") {
-                    window.location.href = navUrl;
-                }
-            });
-        });
+        switch (button ? button.dataset.action : "") {
+            case "nc-read": this.markAsRead(id); return;
+            case "nc-delete": this.deleteNotification(id); return;
+            case "nc-group-read": this.markGroupAsRead(id); return;
+            case "nc-group-more": this.showMoreInGroup(group.dataset.group, id); return;
+        }
+        if (item.classList.contains("notification-group")) {
+            this.toggleGroup(group.dataset.group);
+            return;
+        }
+        if (!item.classList.contains("notification-item")) return; // gap between members
+
+        this.markAsRead(id);
+        if (item.dataset.nav) window.location.href = item.dataset.nav;
     }
 
     getTimeAgo(dateString) {
@@ -933,11 +1228,65 @@ class NotificationCenter {
         }
     }
 
+    // Marks every member of the group, also those that are not loaded yet
+    async markGroupAsRead(notificationId) {
+        await this._markMembersAsRead(notificationId);
+        const group = this._findGroup(notificationId);
+        if (!group || !group.open) return;
+        await this._loadGroupMembers(notificationId, Infinity);
+        await this._markMembersAsRead(notificationId);
+    }
+
+    async _markMembersAsRead(notificationId) {
+        const group = this._findGroup(notificationId);
+        const unread = group ? group.members.filter(n => !n.read) : [];
+        if (unread.length === 0) return;
+
+        const ids = unread.map(n => String(n.id));
+        this._setRead(ids, true);
+        const failed = await this._postRead(ids);
+        if (failed.length > 0) {
+            this._setRead(failed, false);
+            this.showToast({ type: "error", message: "No se pudieron marcar " + failed.length + " notificaciones" });
+        }
+    }
+
+    _setRead(ids, read) {
+        this.notifications.forEach(n => { if (ids.includes(String(n.id))) n.read = read; });
+        this.updateUnreadCount();
+        this.renderNotifications();
+        this.saveToLocalStorage();
+    }
+
+    // There is no bulk endpoint: one request per id, five at a time. Returns the failed ids.
+    async _postRead(ids) {
+        const queue = ids.slice();
+        const failed = [];
+        const worker = async () => {
+            while (queue.length > 0) {
+                const id = queue.shift();
+                try {
+                    const response = await fetch(this.apiBase + "/api/notifications/read/" + encodeURIComponent(id), {
+                        method: "POST",
+                        headers: Object.assign({}, this.getAuthHeaders(), { "Content-Type": "application/json" }),
+                        body: JSON.stringify({}),
+                        keepalive: true
+                    });
+                    if (!response.ok) failed.push(id);
+                } catch (e) {
+                    failed.push(id);
+                }
+            }
+        };
+        await Promise.all(Array.from({ length: Math.min(5, ids.length) }, worker));
+        return failed;
+    }
+
     async markAllAsRead() {
         if (this._markingAllRead) return;
-        this._markingAllRead = true;
         const unread = this.notifications.filter(n => !n.read);
         if (unread.length === 0) return;
+        this._markingAllRead = true;
 
         this.notifications.forEach(n => n.read = true);
         this.updateUnreadCount();

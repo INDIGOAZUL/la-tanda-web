@@ -1355,3 +1355,80 @@
     justify-content: center;
     gap: 6px;
 }
+
+/* ============================================
+   GROUPED NOTIFICATIONS (#268)
+   ============================================ */
+.notification-content {
+    min-width: 0; /* long names and links wrap instead of widening the row */
+    overflow-wrap: anywhere;
+}
+
+.notification-item {
+    flex-wrap: wrap; /* .notification-actions takes a row of its own */
+    row-gap: 0;
+}
+
+.notification-actions {
+    display: flex;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ds-space-2, 8px);
+    margin-top: var(--ds-space-2, 8px);
+    padding-left: 52px; /* below the text: icon 40px + gap 12px */
+}
+
+.nc-action-btn {
+    min-height: 32px;
+    padding: 6px 14px;
+    border: 1px solid var(--ds-cyan-border, rgba(0, 212, 255, 0.2));
+    border-radius: var(--ds-radius-sm, 6px);
+    background: transparent;
+    color: var(--ds-text-secondary, #e2e8f0);
+    font-family: inherit;
+    font-size: var(--ds-text-sm, 0.8125rem);
+    font-weight: var(--ds-weight-semi, 600);
+    line-height: 1.2;
+    cursor: pointer;
+    transition: background var(--ds-transition-fast, 0.15s), border-color var(--ds-transition-fast, 0.15s);
+}
+
+.nc-action-btn:hover:not(:disabled) {
+    background: var(--ds-cyan-muted, rgba(0, 212, 255, 0.15));
+    border-color: var(--ds-cyan, #00d4ff);
+}
+
+.nc-action-btn:focus-visible,
+.notification-mark-read:focus-visible,
+.notification-delete:focus-visible,
+.nc-load-more-btn:focus-visible {
+    outline: 2px solid var(--ds-cyan, #00d4ff);
+    outline-offset: 2px;
+    opacity: 1;
+}
+
+/* A second layer behind the card shows that there is more than one */
+.notification-group {
+    box-shadow: 0 5px 0 -1px rgba(30, 41, 59, 0.9), 0 6px 0 -1px rgba(148, 163, 184, 0.2);
+}
+
+.notification-group-members {
+    margin: 0 0 var(--ds-space-3, 12px);
+    padding-left: var(--ds-space-3, 12px);
+    border-left: 2px solid var(--ds-border-accent, rgba(0, 212, 255, 0.2));
+}
+
+@media (max-width: 768px) {
+    .nc-action-btn {
+        min-height: 40px;
+    }
+
+    .notification-actions {
+        padding-left: 42px; /* icon 30-34px + gap 8-12px */
+    }
+
+    .notification-group-members {
+        padding-left: var(--ds-space-2, 8px);
+    }
+}
