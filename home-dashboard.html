@@ -29,6 +29,7 @@
     <meta name="twitter:description" content="Unete a La Tanda: tandas de ahorro, marketplace, loteria y mas. La plataforma financiera comunitaria de Honduras.">
     <meta name="twitter:image" content="https://latanda.online/assets/logo-latanda-latest.png">
     <meta name="description" content="Dashboard principal La Tanda Web3 Ecosystem">
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" integrity="sha384-iw3OoTErCYJJB9mCa8LNS2hbsQ7M3C0EpIsO/H5+EGAkPGc6rk+V8i04oW/K5xq0" crossorigin="anonymous">
     <!-- Web3 Crypto Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -1351,7 +1352,7 @@
                     var av=avatarUrl(u.avatar_url||u.profile_image_url||''); // '' si es el default -> iniciales
                     if(avatar){
                         if(av){
-                            avatar.innerHTML='<img alt="'+esc(full)+'">';
+                            avatar.innerHTML='<img loading="lazy" decoding="async" alt="'+esc(full)+'">';
                             var img=avatar.firstChild; img.addEventListener('error', function(){ avatar.innerHTML='<span>'+esc(initialsOf(full))+'</span>'; }); img.src=av;
                         } else { avatar.innerHTML='<span>'+esc(initialsOf(full))+'</span>'; }
                     }
@@ -1472,7 +1473,7 @@
                     el.setAttribute('role','button'); el.setAttribute('tabindex','0');
                     el.setAttribute('aria-label','Historia de '+nm+(g.has_unseen?' (nueva)':''));
                     var mediaStyle = firstImg ? 'background-image:url(\''+firstImg+'\')' : 'background-image:'+ICONGRAD;
-                    var avInner = av ? '<img alt="" src="'+esc(av)+'">' : esc(initialsOf(nm));
+                    var avInner = av ? '<img loading="lazy" decoding="async" alt="" src="'+esc(av)+'">' : esc(initialsOf(nm));
                     el.innerHTML=
                         '<div class="hdc-cstory-media" style="'+mediaStyle+'">'+(firstImg?'':'<i class="fas fa-circle-play" aria-hidden="true"></i>')+'</div>'+
                         '<span class="hdc-cstory-av '+avClass(u.id||nm)+'">'+avInner+'</span>'+(isCF?'<span class="hdc-cstory-cf" aria-hidden="true"><i class="fas fa-star"></i></span>':'')+
@@ -1545,7 +1546,7 @@
                     var av=avatarUrl(safeUrl(u.avatar_url)); // default.jpg/.png -> iniciales
                     var el=document.createElement('div');
                     el.className='hdc-follow';
-                    var avInner = av ? '<img alt="" src="'+esc(av)+'">' : esc(initialsOf(nm));
+                    var avInner = av ? '<img loading="lazy" decoding="async" alt="" src="'+esc(av)+'">' : esc(initialsOf(nm));
                     el.innerHTML=
                         '<span class="hdc-follow-tag"><i class="fas fa-user-plus" aria-hidden="true"></i> Para seguir</span>'+
                         '<span class="hdc-follow-av '+avClass(u.user_id||nm)+'">'+avInner+'</span>'+
@@ -2707,7 +2708,7 @@ a.mh-step{cursor:pointer}
         <div class="mobile-drawer-header">
             <div class="mobile-drawer-brand">
                 <div class="mobile-drawer-logo">
-                    <img loading="lazy" src="images/latanda-icon.png" alt="La Tanda" class="logo-fallback">
+                            <img loading="eager" fetchpriority="high" decoding="async" width="96" height="96" src="assets/images/logo-96.png" alt="La Tanda" class="logo-fallback">
                 </div>
                 <span class="mobile-drawer-title" translate="no">La Tanda</span>
             </div>
@@ -3168,7 +3169,7 @@ a.mh-step{cursor:pointer}
     var title=p.title||p.domain||p.site_name||'';
     var domain=p.domain||p.site_name||'';
     if(!title && !p.description && !p.image){ lpHide(); return; }
-    var img=p.image ? '<div class="mh-lp-img"><img src="'+lpEsc(p.image)+'" alt="" onerror="this.parentNode.style.display=\'none\'"></div>' : '';
+    var img=p.image ? '<div class="mh-lp-img"><img loading="lazy" decoding="async" src="'+lpEsc(p.image)+'" alt="" onerror="this.parentNode.style.display=\'none\'"></div>' : '';
     var dsc=p.description ? '<p class="mh-lp-desc">'+lpEsc(p.description.length>150?p.description.substring(0,150)+'…':p.description)+'</p>' : '';
     lpCard.innerHTML=img+'<div class="mh-lp-info">'+(domain?'<span class="mh-lp-domain"><i class="fas fa-link" aria-hidden="true"></i> '+lpEsc(domain)+'</span>':'')+'<span class="mh-lp-title">'+lpEsc(title)+'</span>'+dsc+'</div>';
     lpEl.classList.add('is-on');
