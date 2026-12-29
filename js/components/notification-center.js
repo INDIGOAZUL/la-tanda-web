@@ -40,7 +40,9 @@ class NotificationCenter {
         this.actionTimeoutMs = 15000;
         this.actionsKey = "notification_actions_" + this.userId;
         this.actionResults = this.readStoredObject(this.actionsKey); // _resultKey() -> { result, t }
-        this._actionState = new Map(); // notification id -> "loading:<action>" | "confirm" | "review"
+        this._actionState = new Map(); // notification id -> "loading:<action>" | "confirm" | "join" | "review"
+        this._askedAt = new Map(); // notification id -> when its "are you sure" appeared
+        this.noticeMaxAgeMs = 60000; // a confirmation that waited longer asks the server again
         this._listAccount = null; // whose notifications are loaded
 
         // #268: unread count, the same in every tab
@@ -50,6 +52,7 @@ class NotificationCenter {
         this._unreadOutside = 0; // unread on the server, but not in a loaded page
         this._recentWrites = new Map(); // notification id -> { read | deleted, doneAt }
         this._readAllDoneAt = 0;
+        this._leftAt = 0; // when the page was last left
         this._titlePrefix = "";
 
         // #87: push permission banner timing
@@ -826,8 +829,14 @@ class NotificationCenter {
         const state = this._actionState.get(String(notification.id));
 
         if (this._getDecisionRequest(notification, "accept")) {
+            if (state === "join") {
+                return [
+                    { action: "nc-accept", label: "Confirmar", primary: true },
+                    { action: "nc-cancel", label: "Cancelar" }
+                ];
+            }
             return [
-                state === "review"
+                state === "review" || this._isReservedSpot(data)
                     ? { action: "nc-view", label: "Revisar condiciones", primary: true }
                     : { action: "nc-accept", label: "Aceptar", primary: true },
                 { action: "nc-decline", label: state === "confirm" ? "¿Rechazar? Confirmar" : "Rechazar" }
@@ -846,7 +855,8 @@ class NotificationCenter {
 
         if (type === "group_invitation") {
             const token = data.invitation_token || data.token;
-            return token ? { url: "/api/invitations/token/" + encodeURIComponent(token) + "/" + decision, body: {} } : null;
+            const url = "/api/invitations/token/" + encodeURIComponent(token);
+            return token ? { url: url + "/" + decision, body: {}, noticeUrl: url + "/entry-notice", token: token } : null;
         }
         const kinds = { "follow_request": ["follow", data.requester_id], "connect_request": ["connect", data.visitor_id] };
         const kind = kinds[type];
@@ -855,6 +865,12 @@ class NotificationCenter {
             url: "/api/connect/requests/decide",
             body: { kind: kind[0], user_id: kind[1], action: decision }
         };
+    }
+
+    // "Te reservaron un lugar": accepting files a claim and records that the user saw a
+    // text about debts of that spot. Only invitaciones.html shows that text.
+    _isReservedSpot(data) {
+        return data.via === "placeholder_claim" || Boolean(data.claim_stage);
     }
 
     // A reminder carries the token of its invitation, so one answer settles both
@@ -873,16 +889,18 @@ class NotificationCenter {
                 accept: "✓ Aceptada", decline: "Rechazada",
                 pending: "Pendiente de aprobación", handled: "Ya resuelta"
             };
-            return `<div class="notification-actions"><span class="nc-action-result" role="status">${this.escapeHtml(labels[stored.result] || labels.handled)}</span></div>`;
+            return `<div class="notification-actions"><span class="nc-action-result" role="status" tabindex="-1">${this.escapeHtml(labels[stored.result] || labels.handled)}</span></div>`;
         }
 
         const state = this._actionState.get(id) || "";
-        const loading = state.startsWith("loading:") ? state.slice(8) : "";
+        const loading = state.startsWith("loading:") ? state.slice(8) : ""; // aria-disabled keeps the keyboard focus
+        const note = state === "join"
+            ? `<p class="nc-action-note" id="nc-note-${this.escapeHtml(id)}">Vas a unirte a este grupo. No pide aportes de dinero. ¿Confirmás?</p>` : "";
         const buttons = this.getInlineActions(notification).map(a => `
-            <button class="nc-action-btn${a.primary ? " primary" : ""}" data-action="${a.action}" ${loading ? "disabled" : ""}>
+            <button class="nc-action-btn${a.primary ? " primary" : ""}" data-action="${a.action}"${loading ? ' aria-disabled="true"' : ""}${note && a.primary ? ` aria-describedby="nc-note-${this.escapeHtml(id)}"` : ""}>
                 ${loading === a.action ? '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> ' : ""}${this.escapeHtml(a.label)}
             </button>`).join("");
-        return buttons ? `<div class="notification-actions">${buttons}</div>` : "";
+        return buttons ? `<div class="notification-actions">${note}${buttons}</div>` : "";
     }
 
     runInlineAction(notificationId, action) {
@@ -892,7 +910,29 @@ class NotificationCenter {
         const state = this._actionState.get(id) || "";
         if (state.startsWith("loading:") || this.actionResults[this._resultKey(notification)]) return;
 
-        if (action === "nc-accept") return this._decide(notification, "accept");
+        // Another tab logged in with a different account: that account must not
+        // answer the invitations that are still on this screen
+        if ((action === "nc-accept" || action === "nc-decline")
+            && this._listAccount !== null && this._listAccount !== this._tokenAccount()) {
+            window.location.reload();
+            return;
+        }
+        // The second half of a double tap is not an answer to the question it brought up
+        const age = Date.now() - (this._askedAt.get(id) || 0);
+        if ((state === "join" || state === "confirm") && age < 400) return;
+
+        if (action === "nc-accept") {
+            const confirmed = state === "join";
+            if (notification.originalType !== "group_invitation" || (confirmed && age < this.noticeMaxAgeMs)) {
+                return this._decide(notification, "accept");
+            }
+            return this._checkEntryNotice(notification, confirmed);
+        }
+        if (action === "nc-cancel") {
+            this._actionState.delete(id);
+            this.renderNotifications();
+            return;
+        }
         if (action === "nc-pay") return this._openPayment(notification);
         if (action === "nc-view") {
             this.markAsRead(id);
@@ -905,6 +945,7 @@ class NotificationCenter {
         // like the confirm dialog in invitaciones.html. Requests do not ask there either.
         if (notification.originalType === "group_invitation" && state !== "confirm") {
             this._actionState.set(id, "confirm");
+            this._askedAt.set(id, Date.now());
             this.renderNotifications();
             setTimeout(() => {
                 if (this._actionState.get(id) !== "confirm") return;
@@ -927,15 +968,66 @@ class NotificationCenter {
         }
     }
 
-    // Optimistic: read and "loading" at once, rolled back when the request fails
-    async _decide(notification, decision) {
-        // Another tab logged in with a different account: that account must not
-        // answer the invitations that are still on this screen
-        if (this._listAccount !== null && this._listAccount !== this._tokenAccount()) {
-            window.location.reload();
+    // The same question invitaciones.html asks the server before it accepts. Only a group
+    // without an entry notice can be joined from here, after the confirmation that the page
+    // shows for it too. Everything else is read and accepted there.
+    async _checkEntryNotice(notification, confirmed) {
+        const id = String(notification.id);
+        const request = this._getDecisionRequest(notification, "accept");
+        if (this._isReservedSpot(notification.data || {})) {
+            this._actionState.set(id, "review");
+            return this.runInlineAction(id, "nc-view");
+        }
+
+        this._actionState.set(id, "loading:nc-accept");
+        this.renderNotifications();
+        const answer = await this._callApi("GET", request.noticeUrl);
+
+        if (answer.ok && answer.data.required === false && !answer.data.claim_stage) {
+            if (confirmed) return this._decide(notification, "accept");
+            this._actionState.set(id, "join");
+            this._askedAt.set(id, Date.now());
+            this.renderNotifications();
+            return;
+        }
+        if (answer.ok) {
+            this._actionState.set(id, "review");
+            this.renderNotifications();
+            // Closed in the meantime: do not pull the user away from the page, the button stays
+            const panel = document.getElementById("notificationPanel");
+            if (this.historyPage || (panel && panel.classList.contains("active"))) this.runInlineAction(id, "nc-view");
             return;
         }
 
+        const answered = await this._isAnswered(request, answer);
+        this._actionState.delete(id);
+        if (answered) return this._storeResult(notification, "handled", !notification.read);
+        this.renderNotifications();
+        this.showToast({
+            type: "error",
+            message: answer.status ? "No se pudo cargar el aviso del grupo. Intenta de nuevo." : "Sin conexión. Intenta de nuevo."
+        });
+    }
+
+    // Accepted or declined before, for example in invitaciones.html. The error of the
+    // accept call has no code for that, so the list of received invitations decides.
+    async _isAnswered(request, answer) {
+        if (!request.token || ![400, 404, 409, 410].includes(answer.status)) return false;
+        const received = (await this._callApi("GET", "/api/invitations/my-received")).data.invitations;
+        return Array.isArray(received) && received.some(i =>
+            i && i.token === request.token && (i.status === "accepted" || i.status === "declined"));
+    }
+
+    _storeResult(notification, result, wasUnread) {
+        const id = String(notification.id);
+        this.actionResults[this._resultKey(notification)] = { result: result, t: Date.now() };
+        this.writeStoredObject(this.actionsKey, this.actionResults, 200);
+        this._setRead([id], true);
+        if (wasUnread) this._postRead([id]); else this._settleWrites([id]);
+    }
+
+    // Optimistic: read and "loading" at once, rolled back when the request fails
+    async _decide(notification, decision) {
         const id = String(notification.id);
         const request = this._getDecisionRequest(notification, decision);
         const wasUnread = !notification.read;
@@ -948,10 +1040,7 @@ class NotificationCenter {
         this._actionState.delete(id);
 
         if (answer.result) {
-            this.actionResults[this._resultKey(notification)] = { result: answer.result === "ok" ? decision : answer.result, t: Date.now() };
-            this.writeStoredObject(this.actionsKey, this.actionResults, 200);
-            this._setRead([id], true);
-            if (wasUnread) this._postRead([id]); else this._settleWrites([id]);
+            this._storeResult(notification, answer.result === "ok" ? decision : answer.result, wasUnread);
             if (answer.message) this.showToast({ type: "success", message: answer.message });
             return;
         }
@@ -964,41 +1053,53 @@ class NotificationCenter {
 
     // Returns { result: "ok" | "pending" | "handled", message } or { review, message }
     async _sendDecision(request) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), this.actionTimeoutMs);
-        let response = null;
-        let json = null;
-        try {
-            response = await fetch(this.apiBase + request.url, {
-                method: "POST",
-                headers: Object.assign({}, this.getAuthHeaders(), { "Content-Type": "application/json" }),
-                body: JSON.stringify(request.body),
-                signal: controller.signal
-            });
-            json = await response.json().catch(() => null);
-        } catch (e) {
-            return { message: "Sin conexión. Intenta de nuevo." };
-        } finally {
-            clearTimeout(timer);
-        }
+        const answer = await this._callApi("POST", request.url, request.body);
+        if (!answer.status) return { message: "Sin conexión. Intenta de nuevo." };
 
-        const data = (json && json.data) || {};
-        const error = data.error || (json && json.error) || {};
-        const codes = [json && json.code, data.code, error.code, error.details && error.details.code];
-
-        if (response.ok && !(json && json.success === false)) {
+        const data = answer.data;
+        if (answer.ok) {
             // Some groups need the coordinator's approval, so this is not "joined" yet
             const pending = data.pending_approval === true || data.claim_requested === true;
             return { result: pending ? "pending" : "ok", message: pending ? data.message || "Tu coordinador/a tiene que aprobarte" : "" };
         }
         // Already decided somewhere else: done, not an error
-        if (response.status === 404 && codes.includes("REQUEST_NOT_FOUND")) return { result: "handled" };
+        if (answer.status === 404 && answer.codes.includes("REQUEST_NOT_FOUND")) return { result: "handled" };
         // Groups with money ask to accept their terms (and the age, once) first. That
         // consent belongs to invitaciones.html, so it is never sent from here.
-        if (codes.includes("ENTRY_NOTICE_REQUIRED") || codes.includes("AGE_REQUIRED")) {
+        if (answer.codes.includes("ENTRY_NOTICE_REQUIRED") || answer.codes.includes("AGE_REQUIRED")) {
             return { review: true, message: "Antes de entrar, revisa las condiciones del grupo." };
         }
-        return { message: (typeof error.message === "string" && error.message) || "No se pudo completar. Intenta de nuevo." };
+        if (await this._isAnswered(request, answer)) return { result: "handled" };
+        return { message: answer.message || "No se pudo completar. Intenta de nuevo." };
+    }
+
+    // One API call with a timeout. status 0: no answer. Some errors come as 200 with success: false.
+    async _callApi(method, path, body, keepalive = false) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), this.actionTimeoutMs);
+        try {
+            const response = await fetch(this.apiBase + path, {
+                method: method,
+                headers: Object.assign({}, this.getAuthHeaders(), { "Content-Type": "application/json" }),
+                body: body ? JSON.stringify(body) : undefined,
+                keepalive: keepalive,
+                signal: controller.signal
+            });
+            const json = (await response.json().catch(() => null)) || {};
+            const data = json.data || {};
+            const error = data.error || json.error || {};
+            return {
+                ok: response.ok && json.success !== false,
+                status: response.status,
+                data: data,
+                codes: [json.code, data.code, error.code, error.details && error.details.code],
+                message: typeof error.message === "string" ? error.message : ""
+            };
+        } catch (e) {
+            return { ok: false, status: 0, data: {}, codes: [], message: "" };
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
     // Only opens the payment modal of the group; the user registers the payment there
@@ -1028,6 +1129,7 @@ class NotificationCenter {
             });
         }
 
+        window.addEventListener("pagehide", () => { this._leftAt = Date.now(); });
         // A page restored by the back button missed the messages in between
         window.addEventListener("pageshow", (e) => {
             if (e.persisted) this.loadNotificationsFromAPI();
@@ -1299,8 +1401,12 @@ class NotificationCenter {
             .join("");
 
         if (focusKey) {
+            const idOf = el => (el.closest("[data-id]") || el).dataset.id;
             const target = Array.from(container.querySelectorAll("[data-action]"))
-                .find(el => [el.dataset.action, (el.closest("[data-id]") || el).dataset.id].join("|") === focusKey);
+                .find(el => [el.dataset.action, idOf(el)].join("|") === focusKey)
+                // The button is gone (cancelled, answered): stay on the same notification
+                || Array.from(container.querySelectorAll('.nc-action-btn:not([data-action="nc-group-toggle"]), .nc-action-result'))
+                    .find(el => focusKey.endsWith("|" + idOf(el)));
             if (target) target.focus({ preventScroll: true });
         }
     }
@@ -1396,6 +1502,7 @@ class NotificationCenter {
             case "nc-group-read": this.markGroupAsRead(id); return;
             case "nc-group-more": this.showMoreInGroup(group.dataset.group, id); return;
             case "nc-accept":
+            case "nc-cancel":
             case "nc-decline":
             case "nc-pay":
             case "nc-view": this.runInlineAction(id, button.dataset.action); return;
@@ -1559,8 +1666,7 @@ class NotificationCenter {
         const notification = this.notifications.find(n => String(n.id) === String(notificationId));
         if (!notification || notification.read) return;
 
-        this._setRead([String(notification.id)], true);
-        await this._postRead([String(notification.id)]);
+        await this._saveRead([String(notification.id)]);
     }
 
     // Marks every member of the group, also those that are not loaded yet
@@ -1575,16 +1681,27 @@ class NotificationCenter {
     async _markMembersAsRead(notificationId) {
         const group = this._findGroup(notificationId);
         const unread = group ? group.members.filter(n => !n.read) : [];
-        if (unread.length === 0) return;
+        if (unread.length > 0) await this._saveRead(unread.map(n => String(n.id)));
+    }
 
-        const ids = unread.map(n => String(n.id));
+    // Read at once; what the server did not save goes back to unread
+    async _saveRead(ids) {
+        const startedAt = Date.now();
         this._setRead(ids, true);
         const failed = await this._postRead(ids);
-        if (failed.length > 0) {
-            this._setRead(failed, false);
-            this._settleWrites(failed);
-            this.showToast({ type: "error", message: "No se pudieron marcar " + failed.length + " notificaciones" });
-        }
+        if (failed.length === 0) return;
+        // Chromium reports a request as failed when the page is left, although keepalive
+        // delivers it. So wait a moment: a page that is gone does not get past this line.
+        await new Promise(resolve => setTimeout(resolve, 300));
+        if (this._leftAt >= startedAt) return; // left and restored: pageshow loads the list
+        this._setRead(failed, false);
+        this._settleWrites(failed);
+        this.showToast({
+            type: "error",
+            message: failed.length === 1
+                ? "No se pudo marcar como leída. Intenta de nuevo."
+                : "No se pudieron marcar " + failed.length + " notificaciones"
+        });
     }
 
     // Local state only. The write stays open until _settleWrites().
@@ -1611,17 +1728,9 @@ class NotificationCenter {
         const worker = async () => {
             while (queue.length > 0) {
                 const id = queue.shift();
-                try {
-                    const response = await fetch(this.apiBase + "/api/notifications/read/" + encodeURIComponent(id), {
-                        method: "POST",
-                        headers: Object.assign({}, this.getAuthHeaders(), { "Content-Type": "application/json" }),
-                        body: JSON.stringify({}),
-                        keepalive: true
-                    });
-                    if (!response.ok) failed.push(id);
-                } catch (e) {
-                    failed.push(id);
-                }
+                // keepalive: a tap on the notification leaves the page at the same time
+                const answer = await this._callApi("POST", "/api/notifications/read/" + encodeURIComponent(id), {}, true);
+                if (!answer.ok) failed.push(id);
             }
         };
         await Promise.all(Array.from({ length: Math.min(5, ids.length) }, worker));
@@ -1629,47 +1738,64 @@ class NotificationCenter {
         return failed;
     }
 
+    // Other tabs hear about "all read" and "deleted" once the server has saved it,
+    // so there is nothing to take back there
     async markAllAsRead() {
         if (this._markingAllRead) return;
         if (this.unreadCount === 0) return;
         this._markingAllRead = true;
 
+        const unread = new Set(this.notifications.filter(n => !n.read).map(n => n.id));
+        const outside = this._unreadOutside;
         this.notifications.forEach(n => n.read = true);
         this._readAllDoneAt = Infinity;
         this._setUnreadTotal(0);
         this.renderNotifications();
         this.saveToLocalStorage();
-        this._broadcast("read-all");
 
-        try {
-            await fetch(this.apiBase + "/api/notifications/read-all", {
-                method: "POST",
-                headers: Object.assign({}, this.getAuthHeaders(), { "Content-Type": "application/json" }),
-                body: JSON.stringify({})
-            });
-        } catch (error) {
-        }
-        this._readAllDoneAt = Date.now();
+        const answer = await this._callApi("POST", "/api/notifications/read-all", {});
         this._markingAllRead = false;
-    }
+        if (answer.ok) {
+            this._readAllDoneAt = Date.now();
+            this._broadcast("read-all");
+            return;
+        }
 
-    async deleteNotification(notificationId) {
-        // Remove from local array
-        this.notifications = this.notifications.filter(n => String(n.id) !== String(notificationId));
-        this._recentWrites.set(String(notificationId), { deleted: true, doneAt: Infinity });
+        this._readAllDoneAt = 0;
+        this.notifications.forEach(n => { if (unread.has(n.id)) n.read = false; });
+        this._unreadOutside = outside;
         this.updateUnreadCount();
         this.renderNotifications();
         this.saveToLocalStorage();
-        this._broadcast("delete", [String(notificationId)]);
+        this.showToast({ type: "error", message: "No se pudieron marcar todas como leídas. Intenta de nuevo." });
+    }
 
-        // Delete from server (non-blocking)
-        try {
-            await fetch(this.apiBase + "/api/notifications/" + encodeURIComponent(notificationId), {
-                method: "DELETE",
-                headers: Object.assign({}, this.getAuthHeaders(), { "Content-Type": "application/json" })
-            });
-        } catch (_) {}
-        this._settleWrites([String(notificationId)]);
+    async deleteNotification(notificationId) {
+        const id = String(notificationId);
+        const removed = this.notifications.find(n => String(n.id) === id);
+        this.notifications = this.notifications.filter(n => String(n.id) !== id);
+        this._recentWrites.set(id, { deleted: true, doneAt: Infinity });
+        this.updateUnreadCount();
+        this.renderNotifications();
+        this.saveToLocalStorage();
+
+        const answer = await this._callApi("DELETE", "/api/notifications/" + encodeURIComponent(id));
+        if (answer.ok || answer.status === 404) { // 404: deleted before
+            this._settleWrites([id]);
+            this._broadcast("delete", [id]);
+            return;
+        }
+
+        this._recentWrites.delete(id);
+        if (removed) {
+            // Back to its place; the list is newest first
+            const older = this.notifications.findIndex(n => new Date(n.time) < new Date(removed.time));
+            this.notifications.splice(older === -1 ? this.notifications.length : older, 0, removed);
+        }
+        this.updateUnreadCount();
+        this.renderNotifications();
+        this.saveToLocalStorage();
+        this.showToast({ type: "error", message: "No se pudo eliminar. Intenta de nuevo." });
     }
 
     updateUnreadCount() {
