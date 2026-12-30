@@ -2,13 +2,240 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="icon" href="/favicon.ico" type="image/x-icon">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Notificaciones - La Tanda</title>
-    <meta http-equiv="refresh" content="0;url=/home-dashboard.html?open=notifications">
-    <script>window.location.href = '/home-dashboard.html?open=notifications';</script>
     <meta name="robots" content="noindex, follow">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" integrity="sha384-iw3OoTErCYJJB9mCa8LNS2hbsQ7M3C0EpIsO/H5+EGAkPGc6rk+V8i04oW/K5xq0" crossorigin="anonymous">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="css/design-tokens.css">
+    <link rel="stylesheet" href="css/header.css?v=26.0">
+    <link rel="stylesheet" href="css/mobile-drawer.css?v=1.0">
+    <link rel="stylesheet" href="css/mobile-notification-fix.css">
+    <link rel="stylesheet" href="css/components/notification-center.css?v=3.7">
+    <style>
+        :root {
+            --tanda-cyan: var(--ds-cyan);
+            --text-primary: var(--ds-text-primary);
+            --text-secondary: var(--ds-text-muted);
+            --text-tertiary: var(--ds-text-faint);
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background: var(--ds-bg-base);
+            color: var(--ds-text-primary);
+            font-family: var(--ds-font-display);
+        }
+        /* The header inside is fixed, so its wrapper must not take up space */
+        body #global-header { padding: 0 !important; }
+    </style>
 </head>
 <body>
-    <p>Redirigiendo a notificaciones...</p>
+    <div id="global-header"></div>
+    <div id="global-sidebar"></div>
+
+    <main class="nc-page">
+        <div class="nc-page-header">
+            <h1>Notificaciones <span class="nc-unread-count"></span></h1>
+            <button type="button" class="nc-action-btn" id="ncPageMarkAll"><i class="fas fa-check-double" aria-hidden="true"></i> Marcar todo leído</button>
+            <button type="button" class="prefs-settings-btn" id="ncPagePrefs" title="Preferencias" aria-label="Preferencias"><i class="fas fa-cog" aria-hidden="true"></i></button>
+        </div>
+
+        <div class="nc-page-toolbar">
+            <div class="nc-search">
+                <i class="fas fa-search" aria-hidden="true"></i>
+                <input type="search" id="ncPageSearch" placeholder="Buscar notificaciones" aria-label="Buscar notificaciones" autocomplete="off" enterkeyhint="search">
+            </div>
+            <div class="notification-tabs" id="ncPageFilters"></div>
+        </div>
+
+        <div class="nc-page-list" id="ncPageList" aria-busy="true">
+            <div class="nc-skeleton"></div>
+            <div class="nc-skeleton"></div>
+            <div class="nc-skeleton"></div>
+            <div class="nc-skeleton"></div>
+            <div class="nc-skeleton"></div>
+            <div class="nc-skeleton"></div>
+        </div>
+        <div class="nc-page-footer" id="ncPageFooter" aria-live="polite"></div>
+    </main>
+
+    <nav class="mobile-bottom-nav" id="mobileBottomNav">
+        <button class="mobile-nav-item" data-action="toggle-left-drawer" aria-label="Abrir menu">
+            <i class="fas fa-ellipsis-h"></i>
+            <span>Mas</span>
+        </button>
+        <a href="/home-dashboard.html" class="mobile-nav-item">
+            <i class="fas fa-home"></i>
+            <span>Inicio</span>
+        </a>
+        <a href="/marketplace-social.html" class="mobile-nav-item">
+            <i class="fas fa-store"></i>
+            <span>Mercado</span>
+        </a>
+        <a href="/marketplace-social.html#mi-tienda" class="mobile-nav-item" data-action="goto-mi-tienda">
+            <i class="fas fa-shopping-bag"></i>
+            <span>Mi Tienda</span>
+        </a>
+        <a href="/mi-perfil.html" class="mobile-nav-item">
+            <i class="fas fa-user"></i>
+            <span>Perfil</span>
+        </a>
+    </nav>
+
+    <script src="js/components/notification-center.js?v=4.7"></script>
+    <script src="js/components-loader.js?v=33.2"></script>
+    <script>
+    // Full history. Items, groups, actions and requests all come from NotificationCenter;
+    // this only adds search, filter and infinite scroll.
+    document.addEventListener("DOMContentLoaded", function () {
+        const nc = window.notificationCenter;
+        const list = document.getElementById("ncPageList");
+        const footer = document.getElementById("ncPageFooter");
+        const filters = document.getElementById("ncPageFilters");
+        const search = document.getElementById("ncPageSearch");
+
+        const PRELOAD_PX = 400;   // load the next page before the end is reached
+        const MAX_EMPTY_LOADS = 5; // pages without a match before asking to go on
+
+        let filter = "all";
+        let query = "";
+        let loading = false;
+        let failed = false;
+        let emptyLoads = 0;
+
+        const isReady = () => nc.online !== null || nc.userId === "demo-user";
+
+        // Case and accents do not matter: "credito" finds "Crédito"
+        const normalize = text => String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+        function getMatches() {
+            const words = normalize(query).split(/\s+/).filter(Boolean);
+            return nc.notifications.filter(n => {
+                if (filter !== "all" && n.type !== filter) return false;
+                if (words.length === 0) return true;
+                const text = normalize([n.title, n.message, nc.getContextLine(n)].join(" "));
+                return words.every(word => text.includes(word));
+            });
+        }
+
+        function getEmptyHtml() {
+            if (!query && filter === "all") return "";
+            // While older pages are still being searched, "nothing found" would be wrong
+            const searching = !nc.loadedAll && !failed && emptyLoads < MAX_EMPTY_LOADS;
+            const label = nc.getFilters().find(f => f.id === filter).label;
+            const text = searching ? "Buscando..."
+                : query ? "No encontramos “" + query + "”"
+                : "No hay notificaciones en " + label;
+            const hint = searching ? "" : query ? "Prueba con otra palabra o cambia el filtro" : "Cambia el filtro para ver las demás";
+            return `
+                <div class="notification-empty">
+                    <div class="notification-empty-icon">${query ? "🔍" : "🔔"}</div>
+                    <p class="notification-empty-text">${nc.escapeHtml(text)}</p>
+                    <p class="notification-empty-subtext">${nc.escapeHtml(hint)}</p>
+                </div>`;
+        }
+
+        function renderFooter() {
+            if (!isReady()) return;
+            if (loading) {
+                footer.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Cargando...';
+            } else if (failed) {
+                footer.innerHTML = 'No se pudieron cargar las notificaciones. <button type="button" class="nc-action-btn">Reintentar</button>';
+            } else if (nc.loadedAll) {
+                footer.textContent = nc.notifications.length > 0 ? "No hay más notificaciones" : "";
+            } else if (emptyLoads >= MAX_EMPTY_LOADS) {
+                footer.innerHTML = '<button type="button" class="nc-action-btn">Seguir buscando en las anteriores</button>';
+            } else {
+                footer.textContent = "";
+            }
+        }
+
+        function render() {
+            if (!isReady()) return; // keep the skeleton
+            list.removeAttribute("aria-busy");
+            const matches = getMatches();
+            // After an error the footer says so; "no notifications" would be wrong
+            if (failed && matches.length === 0) list.innerHTML = "";
+            else nc.renderList(list, matches, getEmptyHtml());
+            renderFooter();
+        }
+
+        const isNearEnd = () => footer.getBoundingClientRect().top < window.innerHeight + PRELOAD_PX;
+
+        async function loadMore() {
+            if (loading || !isReady() || nc.userId === "demo-user") return;
+            while (!nc.loadedAll && !failed && emptyLoads < MAX_EMPTY_LOADS && isNearEnd()) {
+                loading = true;
+                renderFooter();
+                const before = getMatches().length;
+                const ok = await nc.loadNotificationsFromAPI(true); // also renders the list
+                loading = false;
+                failed = !ok;
+                const count = getMatches().length;
+                emptyLoads = count > before ? 0 : emptyLoads + 1;
+                if (count === 0) render(); // the text for an empty list depends on emptyLoads
+                else renderFooter();
+            }
+        }
+
+        function applyFilter() {
+            emptyLoads = 0;
+            render();
+            loadMore();
+        }
+
+        filters.innerHTML = nc.getFilterTabsHtml(filter);
+        nc.updateUnreadCount(); // fills the counters in the page header and the tabs
+        filters.addEventListener("click", function (e) {
+            const tab = e.target.closest(".notification-tab");
+            if (!tab) return;
+            filters.querySelectorAll(".notification-tab").forEach(t => t.classList.toggle("active", t === tab));
+            filter = tab.dataset.filter;
+            applyFilter();
+        });
+
+        let searchTimer = null;
+        search.addEventListener("input", function () {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(function () {
+                query = search.value.trim();
+                applyFilter();
+            }, 200);
+        });
+
+        footer.addEventListener("click", async function (e) {
+            if (!e.target.closest("button")) return;
+            emptyLoads = 0;
+            failed = false;
+            // After a failed first load the list holds the stored copy: start over
+            if (!nc._apiLoaded) failed = !(await nc.loadNotificationsFromAPI());
+            render();
+            loadMore();
+        });
+
+        document.getElementById("ncPageMarkAll").addEventListener("click", () => nc.markAllAsRead());
+        document.getElementById("ncPagePrefs").addEventListener("click", () => nc.openPreferences());
+
+        let started = false;
+        document.addEventListener("notificationsUpdated", function () {
+            if (!started && isReady()) {
+                started = true;
+                failed = nc.online === false;
+                // Not an IntersectionObserver: it only reports changes, and misses the
+                // footer when it leaves and comes back between two frames
+                window.addEventListener("scroll", loadMore, { passive: true });
+                window.addEventListener("resize", loadMore);
+            }
+            if (nc.online && nc._apiLoaded && !loading) failed = false;
+            render();
+            loadMore();
+        });
+        render();
+    });
+    </script>
 </body>
 </html>
