@@ -244,6 +244,38 @@
             transition: color 0.2s;
         }
         
+        button.input-icon {
+            right: 4px;
+            width: 40px;
+            height: 40px;
+            border: 0;
+            background: transparent;
+            color: var(--text-medium);
+            font-size: 1rem;
+        }
+
+        .font-awesome-fallback button.input-icon::before {
+            content: "Ver";
+            font-size: 0.875rem;
+        }
+
+        .font-awesome-fallback button.input-icon[aria-pressed="true"]::before {
+            content: "Ocultar";
+            font-size: 0.75rem;
+        }
+
+        .font-awesome-fallback button.input-icon {
+            width: 58px;
+        }
+
+        .font-awesome-fallback .input-field:has(+ button.input-icon) {
+            padding-right: 64px;
+        }
+
+        button.input-icon:focus-visible {
+            outline: 2px solid var(--primary-dark);
+        }
+
         .input-icon:hover {
             color: var(--text-medium);
         }
@@ -282,7 +314,7 @@
         .checkbox-container input { flex-shrink: 0; margin-top: 2px; }
         .checkbox-container label a,
         .legal-hint a {
-            color: var(--primary);
+            color: var(--primary-dark);
             text-decoration: underline;
         }
         .age-decl { border: 0; padding: 0; margin: 0 0 8px; }
@@ -355,7 +387,7 @@
             align-items: center;
             gap: 16px;
             margin: 24px 0;
-            color: var(--text-light);
+            color: var(--text-medium);
             font-size: 0.875rem;
         }
         
@@ -987,12 +1019,12 @@
     <div id="notification" class="notification">
         <i class="fas fa-check-circle"></i>
         <span id="notificationText">Mensaje</span>
-        <button class="notification-close" onclick="window.auth.removeNotification()">
+        <button class="notification-close" aria-label="Cerrar notificación" onclick="window.auth.removeNotification()">
             <i class="fas fa-times"></i>
         </button>
     </div>
     
-    <div class="auth-wrapper">
+    <main class="auth-wrapper">
         <div class="auth-container">
             <!-- Header -->
             <div class="auth-header">
@@ -1073,7 +1105,7 @@
                     <label for="loginPassword">Contraseña</label>
                     <div class="input-container">
                         <input type="password" autocomplete="current-password" id="loginPassword" class="input-field" placeholder="Tu contraseña" autocomplete="current-password" required>
-                        <i class="fas fa-eye input-icon" id="toggleLoginPassword"></i>
+                        <button type="button" class="input-icon" id="toggleLoginPassword" aria-label="Mostrar contraseña" aria-pressed="false"><i class="fas fa-eye" aria-hidden="true"></i></button>
                     </div>
                     <div class="error-message" id="loginPasswordError"></div>
                 </div>
@@ -1082,7 +1114,7 @@
                     ¿Olvidaste tu contraseña?
                 </a>
                 <div style="text-align:center;margin-top:8px;">
-                    <a href="#" style="color:var(--text-medium);font-size:0.78rem;text-decoration:underline;" onclick="var em=document.getElementById('loginEmail').value.trim(); if(!em||!window.auth.validateEmail(em)){window.auth.showError('Ingresa tu email primero');document.getElementById('loginEmail').focus();return false;} window.auth.showInfo('Enviando codigo...'); fetch('/api/auth/send-verification',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:em})}).then(function(r){return r.json()}).then(function(){window.auth.showEmailVerificationForm(em)}).catch(function(){window.auth.showEmailVerificationForm(em)}); return false;">¿Ya te registraste pero no verificaste tu email?</a>
+                    <a href="#" style="display:inline-block;padding:6px 0;color:var(--text-medium);font-size:0.78rem;text-decoration:underline;" onclick="var em=document.getElementById('loginEmail').value.trim(); if(!em||!window.auth.validateEmail(em)){window.auth.showError('Ingresa tu email primero');document.getElementById('loginEmail').focus();return false;} window.auth.showInfo('Enviando codigo...'); fetch('/api/auth/send-verification',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:em})}).then(function(r){return r.json()}).then(function(){window.auth.showEmailVerificationForm(em)}).catch(function(){window.auth.showEmailVerificationForm(em)}); return false;">¿Ya te registraste pero no verificaste tu email?</a>
                 </div>
                 
                 <button type="submit" class="btn-primary" id="loginSubmit">
@@ -1137,7 +1169,7 @@
                     <label for="registerPassword">Contraseña</label>
                     <div class="input-container">
                         <input type="password" autocomplete="new-password" id="registerPassword" class="input-field" placeholder="Mínimo 8 caracteres" required>
-                        <i class="fas fa-eye input-icon" id="toggleRegisterPassword"></i>
+                        <button type="button" class="input-icon" id="toggleRegisterPassword" aria-label="Mostrar contraseña" aria-pressed="false"><i class="fas fa-eye" aria-hidden="true"></i></button>
                     </div>
                     <div class="error-message" id="registerPasswordError"></div>
                     
@@ -1171,7 +1203,7 @@
                     <label for="registerConfirmPassword">Confirmar contraseña</label>
                     <div class="input-container">
                         <input type="password" autocomplete="new-password" id="registerConfirmPassword" class="input-field" placeholder="Repite tu contraseña" required>
-                        <i class="fas fa-eye input-icon" id="toggleRegisterConfirmPassword"></i>
+                        <button type="button" class="input-icon" id="toggleRegisterConfirmPassword" aria-label="Mostrar confirmación de contraseña" aria-pressed="false"><i class="fas fa-eye" aria-hidden="true"></i></button>
                     </div>
                     <div class="error-message" id="registerConfirmPasswordError"></div>
                 </div>
@@ -1309,7 +1341,7 @@
                         <label for="newPassword">Nueva contraseña</label>
                         <div class="input-container">
                             <input type="password" autocomplete="new-password" id="newPassword" class="input-field" placeholder="Mínimo 8 caracteres" required>
-                            <i class="fas fa-eye input-icon" id="toggleNewPassword"></i>
+                            <button type="button" class="input-icon" id="toggleNewPassword" aria-label="Mostrar contraseña" aria-pressed="false"><i class="fas fa-eye" aria-hidden="true"></i></button>
                         </div>
                     </div>
                     
@@ -1317,7 +1349,7 @@
                         <label for="confirmNewPassword">Confirmar contraseña</label>
                         <div class="input-container">
                             <input type="password" autocomplete="new-password" id="confirmNewPassword" class="input-field" placeholder="Repite la contraseña" required>
-                            <i class="fas fa-eye input-icon" id="toggleConfirmNewPassword"></i>
+                            <button type="button" class="input-icon" id="toggleConfirmNewPassword" aria-label="Mostrar confirmación de contraseña" aria-pressed="false"><i class="fas fa-eye" aria-hidden="true"></i></button>
                         </div>
                     </div>
                     
@@ -1386,7 +1418,7 @@
                 </a>
             </div>
         </div>
-    </div>
+    </main>
     <script>
         // H1 FIX: Safe localStorage for Safari Private Browsing
         window._safeSetItem = function(k, v) { try { localStorage.setItem(k, v); } catch(e) {} };
@@ -2379,7 +2411,9 @@
 
             togglePasswordVisibility(inputId, iconId) {
                 const input = document.getElementById(inputId);
-                const icon = document.getElementById(iconId);
+                const button = document.getElementById(iconId);
+                const icon = button.querySelector('i');
+                button.setAttribute('aria-pressed', String(input.type === 'password'));
                 
                 if (input.type === 'password') {
                     input.type = 'text';
