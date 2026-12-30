@@ -35,8 +35,11 @@ jobs:
           [[ "$file" == node_modules/* ]] && continue
           [[ "$file" == smart-contracts/* ]] && continue
 
-          # Wrong: sessionStorage for auth tokens
-          if grep -n "sessionStorage.*['\"].*[Tt]oken\|sessionStorage.*['\"].*jwt\|sessionStorage.*['\"].*auth" "$file" 2>/dev/null; then
+          # Wrong: storing the session token in sessionStorage (it must live in localStorage).
+          # Only setItem of the session-token keys is flagged: reading with a sessionStorage fallback,
+          # sessionStorage.clear() on logout and short-lived keys like 2fa_temp_token are fine. The old
+          # pattern matched "sessionStorage" and "auth" anywhere on the same line, so minified lines failed.
+          if grep -n "sessionStorage\.setItem( *['\"]\(auth_token\|authToken\|jwt\|jwtToken\|token\)['\"]" "$file" 2>/dev/null; then
             echo "::error file=$file::Auth tokens must use localStorage, not sessionStorage. Use: localStorage.getItem('auth_token')"
             ERRORS=1
           fi
