@@ -59,9 +59,18 @@ class PWAManager {
         });
     }
 
+    isBannerDismissed() {
+        try {
+            const dismissedUntil = Number(localStorage.getItem('pwa_banner_dismissed_until') || 0);
+            return Number.isFinite(dismissedUntil) && Date.now() < dismissedUntil;
+        } catch (error) {
+            return false;
+        }
+    }
+
     showInstallUI() {
-        // Create top banner
-        if (!document.getElementById('pwa-install-banner')) {
+        // Create install banner unless user dismissed it within the last 7 days
+        if (!this.isBannerDismissed() && !document.getElementById('pwa-install-banner')) {
             const banner = document.createElement('div');
             banner.id = 'pwa-install-banner';
             banner.className = 'pwa-install-banner';
@@ -101,6 +110,11 @@ class PWAManager {
     }
 
     dismissBanner() {
+        try {
+            const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+            localStorage.setItem('pwa_banner_dismissed_until', String(Date.now() + sevenDaysMs));
+        } catch (error) {
+        }
         const banner = document.getElementById('pwa-install-banner');
         if (banner) {
             banner.classList.remove('pwa-install-visible');
