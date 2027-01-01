@@ -60,8 +60,11 @@ class PWAManager {
     }
 
     showInstallUI() {
+        const dismissedUntil = Number(localStorage.getItem('pwa_banner_dismissed_until') || 0);
+        const isDismissed = Date.now() < dismissedUntil;
+
         // Create top banner
-        if (!document.getElementById('pwa-install-banner')) {
+        if (!isDismissed && !document.getElementById('pwa-install-banner')) {
             const banner = document.createElement('div');
             banner.id = 'pwa-install-banner';
             banner.className = 'pwa-install-banner';
@@ -86,7 +89,10 @@ class PWAManager {
             document.getElementById('pwa-banner-install-btn').onclick = () => this.promptInstall();
             document.getElementById('pwa-banner-close-btn').onclick = () => this.dismissBanner();
 
-            setTimeout(() => banner.classList.add('pwa-install-visible'), 100);
+            setTimeout(() => {
+                banner.classList.add('pwa-install-visible');
+                document.body.style.paddingTop = `${banner.offsetHeight}px`;
+            }, 100);
         }
 
         // Create floating button
@@ -101,6 +107,10 @@ class PWAManager {
     }
 
     dismissBanner() {
+        const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+        localStorage.setItem('pwa_banner_dismissed_until', String(Date.now() + sevenDaysMs));
+        document.body.style.paddingTop = '';
+
         const banner = document.getElementById('pwa-install-banner');
         if (banner) {
             banner.classList.remove('pwa-install-visible');
@@ -110,6 +120,7 @@ class PWAManager {
     }
 
     hideInstallUI() {
+        document.body.style.paddingTop = '';
         const banner = document.getElementById('pwa-install-banner');
         if (banner) {
             banner.classList.remove('pwa-install-visible');
